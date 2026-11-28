@@ -1,0 +1,321 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/gorilla/websocket"
+	amqp "github.com/rabbitmq/amqp091-go"
+)
+
+const chunkBytes = 65536
+const maxChunks = 260
+
+var upgrader = websocket.Upgrader{CheckOrigin: sameOrigin}
+
+func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key string) {
+	ch, err := s.broker.Channel()
+	if err != nil {
+		bad(w, 503, "Брокер недоступен")
+		return
+	}
+	defer ch.Close()
+	q, err := ch.QueueDeclare("", false, true, true, false, amqp.Table{"x-message-ttl": int32(120000), "x-max-length": int32(1024), "x-overflow": "reject-publish"})
+	if err != nil {
+		bad(w, 503, "Ошибка создания очереди")
+		return
+	}
+	consumer := token()
+	consuming := false
+	defer func() {
+		if consuming {
+			// RabbitMQ deletes this auto-delete queue after canceling its only consumer.
+			_ = ch.Cancel(consumer, false)
+		} else {
+			_, _ = ch.QueueDelete(q.Name, false, false, false)
+		}
+	}()
+	if err = ch.Confirm(false); err != nil {
+		bad(w, 503, "Ошибка настройки очереди")
+		return
+	}
+	if err = ch.Qos(64, 0, false); err != nil {
+		bad(w, 503, "Ошибка настройки очереди")
+		return
+	}
+	stream, err := ch.Consume(q.Name, consumer, false, true, false, false, nil)
+	if err != nil {
+		bad(w, 503, "Ошибка запуска потребителя")
+		return
+	}
+	consuming = true
+	ws, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	p := &peer{
+		id: id, token: key, ws: ws, queue: q.Name, pending: map[string]delivery{},
+		returned: ch.NotifyReturn(make(chan amqp.Return, 1)),
+	}
+	done := make(chan struct{})
+	defer func() {
+		close(done)
+		ws.Close()
+		s.mu.Lock()
+		s.detach(p)
+		s.mu.Unlock()
+		if p.offline != nil {
+			_ = p.offline.Close()
+		}
+	}()
+	ws.SetReadLimit(100000)
+	_ = ws.SetReadDeadline(time.Now().Add(45 * time.Second))
+	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(45 * time.Second)) })
+	s.mu.Lock()
+	if current, _ := s.auth(r); current != id {
+		s.mu.Unlock()
+		return
+	}
+	if old := s.peers[id]; old != nil {
+		s.detach(old)
+		_ = old.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "Connection replaced"), time.Now().Add(time.Second))
+		old.ws.Close()
+	}
+	s.peers[id] = p
+	s.send(id, event{Type: "connected"})
+	s.mu.Unlock()
+	go s.consume(p, stream, done)
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if current, _ := s.auth(r); current != id {
+					ws.Close()
+					return
+				}
+				if err := ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)); err != nil {
+					ws.Close()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		var m event
+		if err := ws.ReadJSON(&m); err != nil {
+			return
+		}
+		s.mu.Lock()
+		if s.peers[id] == p {
+			s.handle(p, ch, m, done)
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *server) consume(p *peer, stream <-chan amqp.Delivery, done <-chan struct{}) {
+	defer p.ws.Close()
+	for {
+		select {
+		case <-done:
+			return
+		case d, ok := <-stream:
+			if !ok {
+				return
+			}
+			var m event
+			if json.Unmarshal(d.Body, &m) != nil {
+				_ = d.Reject(false)
+				continue
+			}
+			s.mu.Lock()
+			rm := s.rooms[m.Chat]
+			if s.peers[p.id] != p || rm == nil || rm.epoch != m.Epoch || !rm.ready[m.From] || !rm.ready[p.id] || rm.other(m.From) != p.id || rm.canceled[m.ID] {
+				_ = d.Ack(false)
+			} else {
+				m.Ack = token()
+				d.Body = nil
+				p.pending[m.Ack] = delivery{event{Chat: m.Chat, Epoch: m.Epoch, ID: m.ID}, d}
+				if !s.send(p.id, m) {
+					s.mu.Unlock()
+					return
+				}
+				ack := m.Ack
+				time.AfterFunc(45*time.Second, func() {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					if _, ok := p.pending[ack]; s.peers[p.id] == p && ok {
+						p.ws.Close()
+					}
+				})
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}) {
+	id := p.id
+	if m.Type == "ack" {
+		if d, ok := p.pending[m.Ack]; ok {
+			if d.d.Ack(false) != nil {
+				p.ws.Close()
+			}
+			delete(p.pending, m.Ack)
+		}
+		return
+	}
+	if m.Type == "offline-listen" || m.Offline {
+		s.handleOffline(p, ch, m, done)
+		return
+	}
+	rm := s.rooms[m.Chat]
+	c, err := s.lookup(id, m.Chat)
+	fail := func() { s.send(id, event{Type: "error", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index}) }
+	if err != nil {
+		fail()
+		return
+	}
+	if m.Type == "join" {
+		if rm == nil {
+			rm = &room{chat: c, joined: map[int]bool{}}
+			s.rooms[c.ID] = rm
+		}
+		if !rm.joined[id] {
+			rm.joined[id] = true
+			s.reset(rm)
+		}
+		return
+	}
+	if rm == nil || !rm.joined[id] {
+		fail()
+		return
+	}
+	other := rm.other(id)
+	switch m.Type {
+	case "leave", "leave-both":
+		delete(rm.joined, id)
+		if m.Type == "leave-both" {
+			delete(rm.joined, other)
+			s.reset(rm, id, other)
+		} else {
+			s.reset(rm, id)
+		}
+		if len(rm.joined) == 0 {
+			delete(s.rooms, c.ID)
+		}
+		return
+	}
+	if m.Epoch != rm.epoch {
+		fail()
+		return
+	}
+	if !rm.joined[other] {
+		fail()
+		return
+	}
+	switch m.Type {
+	case "rekey":
+		s.reset(rm)
+	case "public":
+		bytes, err := hex.DecodeString(m.Public)
+		if err != nil || len(bytes) != 256 || rm.public[id] != "" {
+			fail()
+			return
+		}
+		rm.public[id] = m.Public
+		if rm.public[other] != "" {
+			s.send(id, event{Type: "public", Chat: c.ID, Epoch: rm.epoch, Public: rm.public[other], From: other})
+			s.send(other, event{Type: "public", Chat: c.ID, Epoch: rm.epoch, Public: rm.public[id], From: id})
+		}
+	case "ready":
+		if rm.public[id] == "" || rm.public[other] == "" {
+			fail()
+			return
+		}
+		rm.ready[id] = true
+		if rm.ready[other] {
+			for _, target := range []int{id, other} {
+				s.send(target, event{Type: "ready", Chat: c.ID, Epoch: rm.epoch})
+			}
+		}
+	case "cancel":
+		if !hexID(m.ID) {
+			fail()
+			return
+		}
+		if len(rm.canceled) >= 4096 {
+			s.reset(rm)
+			return
+		}
+		rm.canceled[m.ID] = true
+		s.discard(rm, m.ID)
+		s.send(other, event{Type: "cancel", Chat: c.ID, Epoch: rm.epoch, ID: m.ID})
+	case "received":
+		if rm.ready[id] && rm.ready[other] && hexID(m.ID) && !rm.canceled[m.ID] {
+			s.send(other, event{Type: "received", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, From: id})
+		}
+	case "fragment":
+		target := s.peers[other]
+		if !rm.ready[id] || !rm.ready[other] || target == nil || !hexID(m.ID) || rm.canceled[m.ID] || m.Count < 1 || m.Count > maxChunks || m.Index < 0 || m.Index >= m.Count || len(m.Data) > base64.StdEncoding.EncodedLen(chunkBytes) {
+			fail()
+			return
+		}
+		payload, err := base64.StdEncoding.DecodeString(m.Data)
+		if err != nil || len(payload) == 0 || (m.Index < m.Count-1 && len(payload) != chunkBytes) {
+			fail()
+			return
+		}
+		m.From = id
+		m.Ack = ""
+		m.Public = ""
+		body, err := json.Marshal(m)
+		if err != nil {
+			fail()
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		confirmation, err := ch.PublishWithDeferredConfirmWithContext(ctx, "", target.queue, true, false, amqp.Publishing{
+			ContentType: "application/json", Body: body, DeliveryMode: amqp.Transient,
+		})
+		if err != nil {
+			fail()
+			return
+		}
+		ok, err := confirmation.WaitContext(ctx)
+		if err != nil {
+			p.ws.Close()
+			return
+		}
+		// RabbitMQ returns an unroutable mandatory delivery before confirming it.
+		select {
+		case <-p.returned:
+			fail()
+			return
+		default:
+		}
+		if !ok {
+			fail()
+			return
+		}
+		s.send(id, event{Type: "published", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, Index: m.Index})
+	default:
+		fail()
+	}
+}
+func hexID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
