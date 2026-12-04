@@ -1,0 +1,17 @@
+{
+  "name": "coursework-contracts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "tsp compile . && node generate.mjs",
+    "check": "npm run generate && git diff --exit-code -- ../frontend/src/generated ../backend/internal/contract"
+  },
+  "devDependencies": {
+    "@typespec/compiler": "^1.9.0",
+    "@typespec/http": "^1.9.0",
+    "@typespec/json-schema": "^1.9.0",
+    "@typespec/openapi3": "^1.9.0",
+    "json-schema-to-typescript": "^15.0.4",
+    "openapi-typescript": "^7.13.0"
+  }
+}

@@ -1,0 +1,43 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "PeerPublicKey.json",
+    "type": "object",
+    "properties": {
+        "type": {
+            "type": "string",
+            "const": "public"
+        },
+        "chat": {
+            "$ref": "#/$defs/ChatID"
+        },
+        "epoch": {
+            "$ref": "#/$defs/Epoch"
+        },
+        "public": {
+            "type": "string"
+        },
+        "from": {
+            "$ref": "#/$defs/UserID"
+        }
+    },
+    "required": [
+        "type",
+        "chat",
+        "epoch",
+        "public",
+        "from"
+    ],
+    "$defs": {
+        "ChatID": {
+            "type": "string"
+        },
+        "Epoch": {
+            "type": "string"
+        },
+        "UserID": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+        }
+    }
+}

@@ -1,0 +1,30 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ServerEvent.json",
+    "anyOf": [
+        {
+            "$ref": "Connected.json"
+        },
+        {
+            "$ref": "Refresh.json"
+        },
+        {
+            "$ref": "OfflineReady.json"
+        },
+        {
+            "$ref": "ChatState.json"
+        },
+        {
+            "$ref": "PeerPublicKey.json"
+        },
+        {
+            "$ref": "IncomingFragment.json"
+        },
+        {
+            "$ref": "TransferEvent.json"
+        },
+        {
+            "$ref": "ErrorEvent.json"
+        }
+    ]
+}

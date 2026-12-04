@@ -1,0 +1,18 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "OfflineListen.json",
+    "type": "object",
+    "properties": {
+        "type": {
+            "type": "string",
+            "const": "offline-listen"
+        },
+        "public": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "type",
+        "public"
+    ]
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"coursework/internal/catalog"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -20,10 +21,10 @@ func testServer(t *testing.T) *server {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { db.Close() })
-	if _, err = db.Exec(schema); err != nil {
+	if _, err = db.Exec(catalog.Schema); err != nil {
 		t.Fatal(err)
 	}
-	return &server{db: db, peers: map[int]*peer{}, rooms: map[string]*room{}}
+	return newServer(db, nil)
 }
 
 func TestServerAccess(t *testing.T) {
@@ -74,7 +75,7 @@ func TestServerAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	var key string
-	if err := s.db.QueryRow("SELECT token FROM sessions WHERE user=1").Scan(&key); err != nil || key != digest(a.Value) {
+	if err := s.db.QueryRow("SELECT token FROM sessions WHERE user=1").Scan(&key); err != nil || key != catalog.Digest(a.Value) {
 		t.Fatal("session token digest missing")
 	}
 	request("GET", "/api/users?login=BOB", nil, a, 200)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"coursework/internal/catalog"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -22,19 +23,19 @@ func (s *server) registerOffline(w http.ResponseWriter, r *http.Request, id int)
 		bad(w, 400, "Неверный открытый ключ")
 		return
 	}
-	result, err := s.db.Exec("INSERT INTO offline_keys VALUES(?,?) ON CONFLICT(user) DO NOTHING", id, v.Public)
+	result, err := s.relay.db.Exec("INSERT INTO offline_keys VALUES(?,?) ON CONFLICT(user) DO NOTHING", id, v.Public)
 	if err != nil {
 		bad(w, 500, "Ошибка сохранения открытого ключа")
 		return
 	}
 	if !affected(result, nil) {
 		var stored string
-		if s.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", id).Scan(&stored) != nil || stored != v.Public {
+		if s.relay.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", id).Scan(&stored) != nil || stored != v.Public {
 			bad(w, 409, "Офлайн-ключ этого аккаунта находится в другом профиле браузера")
 			return
 		}
 	} else {
-		rows, err := s.db.Query("SELECT DISTINCT CASE WHEN a=?1 THEN b ELSE a END FROM chats WHERE ?1 IN(a,b) AND closed=0", id)
+		rows, err := s.relay.db.Query("SELECT DISTINCT CASE WHEN a=?1 THEN b ELSE a END FROM chats WHERE ?1 IN(a,b) AND closed=0", id)
 		if err == nil {
 			var ids []int
 			for rows.Next() {
@@ -44,9 +45,9 @@ func (s *server) registerOffline(w http.ResponseWriter, r *http.Request, id int)
 				}
 			}
 			rows.Close()
-			s.mu.Lock()
-			s.notify(ids...)
-			s.mu.Unlock()
+			s.relay.mu.Lock()
+			s.relay.notify(ids...)
+			s.relay.mu.Unlock()
 		}
 	}
 	jsonOut(w, true)
@@ -76,11 +77,11 @@ func (s *server) handleOffline(p *peer, ch *amqp.Channel, m event, done <-chan s
 			return
 		}
 		var key string
-		if s.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", p.id).Scan(&key) != nil || key != m.Public {
+		if s.relay.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", p.id).Scan(&key) != nil || key != m.Public {
 			fail()
 			return
 		}
-		inbox, err := s.broker.Channel()
+		inbox, err := s.relay.broker.Channel()
 		if err != nil {
 			fail()
 			return
@@ -114,15 +115,15 @@ func (s *server) handleOffline(p *peer, ch *amqp.Channel, m event, done <-chan s
 		fail()
 		return
 	}
-	other := c.other(p.id)
+	other := c.Other(p.id)
 	if m.Type == "cancel" {
-		_, _ = s.db.Exec("DELETE FROM offline_cancel WHERE expires<?", time.Now().Unix())
-		if _, err = s.db.Exec("INSERT OR IGNORE INTO offline_cancel VALUES(?,?,?,?)", m.Chat, m.Epoch, m.ID, time.Now().Add(offlineTTL).Unix()); err != nil {
+		_, _ = s.relay.db.Exec("DELETE FROM offline_cancel WHERE expires<?", time.Now().Unix())
+		if _, err = s.relay.db.Exec("INSERT OR IGNORE INTO offline_cancel VALUES(?,?,?,?)", m.Chat, m.Epoch, m.ID, time.Now().Add(offlineTTL).Unix()); err != nil {
 			fail()
 			return
 		}
 		for _, uid := range []int{p.id, other} {
-			if client := s.peers[uid]; client != nil {
+			if client := s.relay.peers[uid]; client != nil {
 				for ack, d := range client.pending {
 					if d.m.Offline && d.m.Chat == m.Chat && d.m.Epoch == m.Epoch && d.m.ID == m.ID {
 						_ = d.d.Ack(false)
@@ -190,7 +191,7 @@ func (s *server) handleOffline(p *peer, ch *amqp.Channel, m event, done <-chan s
 
 func (s *server) offlineCanceled(m event) bool {
 	var marked int
-	err := s.db.QueryRow("SELECT 1 FROM offline_cancel WHERE chat=? AND epoch=? AND id=?", m.Chat, m.Epoch, m.ID).Scan(&marked)
+	err := s.relay.db.QueryRow("SELECT 1 FROM offline_cancel WHERE chat=? AND epoch=? AND id=?", m.Chat, m.Epoch, m.ID).Scan(&marked)
 	return err == nil
 }
 
@@ -209,32 +210,32 @@ func (s *server) consumeOffline(p *peer, stream <-chan amqp.Delivery, done <-cha
 				_ = d.Reject(false)
 				continue
 			}
-			s.mu.Lock()
-			if s.peers[p.id] != p {
-				s.mu.Unlock()
+			s.relay.mu.Lock()
+			if s.relay.peers[p.id] != p {
+				s.relay.mu.Unlock()
 				_ = d.Reject(true)
 				return
 			}
 			c, err := s.lookup(p.id, m.Chat)
-			if err != nil || c.other(p.id) != m.From || s.offlineCanceled(m) {
+			if err != nil || c.Other(p.id) != m.From || s.offlineCanceled(m) {
 				_ = d.Ack(false)
-				s.mu.Unlock()
+				s.relay.mu.Unlock()
 				continue
 			}
-			m.Ack = token()
+			m.Ack = catalog.Token()
 			m.Public = c.OfflinePublic
 			d.Body = nil
 			p.pending[m.Ack] = delivery{event{Offline: true, Chat: m.Chat, Epoch: m.Epoch, ID: m.ID}, d}
 			sent := s.send(p.id, m)
-			s.mu.Unlock()
+			s.relay.mu.Unlock()
 			if !sent {
 				return
 			}
 			ack := m.Ack
 			time.AfterFunc(100*time.Second, func() {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if _, ok := p.pending[ack]; s.peers[p.id] == p && ok {
+				s.relay.mu.Lock()
+				defer s.relay.mu.Unlock()
+				if _, ok := p.pending[ack]; s.relay.peers[p.id] == p && ok {
 					p.ws.Close()
 				}
 			})

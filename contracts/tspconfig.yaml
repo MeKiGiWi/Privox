@@ -1,0 +1,9 @@
+emit:
+  - "@typespec/openapi3"
+  - "@typespec/json-schema"
+output-dir: "{project-root}/../backend/internal/contract/schema"
+options:
+  "@typespec/openapi3":
+    output-file: "{project-root}/../backend/internal/contract/openapi.yaml"
+  "@typespec/json-schema":
+    file-type: json

@@ -1,0 +1,42 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ErrorEvent.json",
+    "type": "object",
+    "properties": {
+        "type": {
+            "type": "string",
+            "const": "error"
+        },
+        "chat": {
+            "$ref": "#/$defs/ChatID"
+        },
+        "epoch": {
+            "$ref": "#/$defs/Epoch"
+        },
+        "id": {
+            "$ref": "#/$defs/TransferID"
+        },
+        "index": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+        },
+        "offline": {
+            "type": "boolean"
+        }
+    },
+    "required": [
+        "type"
+    ],
+    "$defs": {
+        "ChatID": {
+            "type": "string"
+        },
+        "Epoch": {
+            "type": "string"
+        },
+        "TransferID": {
+            "type": "string"
+        }
+    }
+}

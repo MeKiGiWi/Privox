@@ -1,16 +1,14 @@
+import Ajv from 'ajv/dist/2020'
+import serverEventSchema from '../generated/ServerEvent.json'
+import type { ServerWire, Wire, IncomingFragment } from '../generated/wire'
+
 export const chunkBytes = 65536
-export interface Wire {
-  type: string
-  offline?: boolean
-  chat?: string
-  epoch?: string
-  id?: string
-  from?: number
-  public?: string
-  index?: number
-  count?: number
-  data?: string
-  ack?: string
+export type { Wire, ServerWire, IncomingFragment }
+const validate = new Ajv({ allErrors: true }).compile(serverEventSchema)
+
+export function serverEvent(value: unknown): ServerWire {
+  if (!validate(value)) throw new Error('Некорректное событие сервера')
+  return value as unknown as ServerWire
 }
 
 export function base64(bytes: Uint8Array) {

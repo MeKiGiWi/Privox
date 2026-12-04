@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"coursework/internal/catalog"
+	"coursework/internal/contract"
 	"github.com/gorilla/websocket"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -18,7 +20,7 @@ const maxChunks = 260
 var upgrader = websocket.Upgrader{CheckOrigin: sameOrigin}
 
 func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key string) {
-	ch, err := s.broker.Channel()
+	ch, err := s.relay.broker.Channel()
 	if err != nil {
 		bad(w, 503, "Брокер недоступен")
 		return
@@ -29,7 +31,7 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 		bad(w, 503, "Ошибка создания очереди")
 		return
 	}
-	consumer := token()
+	consumer := catalog.Token()
 	consuming := false
 	defer func() {
 		if consuming {
@@ -65,9 +67,9 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 	defer func() {
 		close(done)
 		ws.Close()
-		s.mu.Lock()
+		s.relay.mu.Lock()
 		s.detach(p)
-		s.mu.Unlock()
+		s.relay.mu.Unlock()
 		if p.offline != nil {
 			_ = p.offline.Close()
 		}
@@ -75,19 +77,19 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 	ws.SetReadLimit(100000)
 	_ = ws.SetReadDeadline(time.Now().Add(45 * time.Second))
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(45 * time.Second)) })
-	s.mu.Lock()
+	s.relay.mu.Lock()
 	if current, _ := s.auth(r); current != id {
-		s.mu.Unlock()
+		s.relay.mu.Unlock()
 		return
 	}
-	if old := s.peers[id]; old != nil {
+	if old := s.relay.peers[id]; old != nil {
 		s.detach(old)
 		_ = old.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "Connection replaced"), time.Now().Add(time.Second))
 		old.ws.Close()
 	}
-	s.peers[id] = p
+	s.relay.peers[id] = p
 	s.send(id, event{Type: "connected"})
-	s.mu.Unlock()
+	s.relay.mu.Unlock()
 	go s.consume(p, stream, done)
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
@@ -110,14 +112,15 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 	}()
 	for {
 		var m event
-		if err := ws.ReadJSON(&m); err != nil {
+		_, data, err := ws.ReadMessage()
+		if err != nil || contract.ValidateClientEvent(data) != nil || json.Unmarshal(data, &m) != nil {
 			return
 		}
-		s.mu.Lock()
-		if s.peers[id] == p {
+		s.relay.mu.Lock()
+		if s.relay.peers[id] == p {
 			s.handle(p, ch, m, done)
 		}
-		s.mu.Unlock()
+		s.relay.mu.Unlock()
 	}
 }
 
@@ -136,28 +139,28 @@ func (s *server) consume(p *peer, stream <-chan amqp.Delivery, done <-chan struc
 				_ = d.Reject(false)
 				continue
 			}
-			s.mu.Lock()
-			rm := s.rooms[m.Chat]
-			if s.peers[p.id] != p || rm == nil || rm.epoch != m.Epoch || !rm.ready[m.From] || !rm.ready[p.id] || rm.other(m.From) != p.id || rm.canceled[m.ID] {
+			s.relay.mu.Lock()
+			rm := s.relay.rooms[m.Chat]
+			if s.relay.peers[p.id] != p || rm == nil || rm.epoch != m.Epoch || !rm.ready[m.From] || !rm.ready[p.id] || rm.chat.Other(m.From) != p.id || rm.canceled[m.ID] {
 				_ = d.Ack(false)
 			} else {
-				m.Ack = token()
+				m.Ack = catalog.Token()
 				d.Body = nil
 				p.pending[m.Ack] = delivery{event{Chat: m.Chat, Epoch: m.Epoch, ID: m.ID}, d}
 				if !s.send(p.id, m) {
-					s.mu.Unlock()
+					s.relay.mu.Unlock()
 					return
 				}
 				ack := m.Ack
 				time.AfterFunc(45*time.Second, func() {
-					s.mu.Lock()
-					defer s.mu.Unlock()
-					if _, ok := p.pending[ack]; s.peers[p.id] == p && ok {
+					s.relay.mu.Lock()
+					defer s.relay.mu.Unlock()
+					if _, ok := p.pending[ack]; s.relay.peers[p.id] == p && ok {
 						p.ws.Close()
 					}
 				})
 			}
-			s.mu.Unlock()
+			s.relay.mu.Unlock()
 		}
 	}
 }
@@ -177,7 +180,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		s.handleOffline(p, ch, m, done)
 		return
 	}
-	rm := s.rooms[m.Chat]
+	rm := s.relay.rooms[m.Chat]
 	c, err := s.lookup(id, m.Chat)
 	fail := func() { s.send(id, event{Type: "error", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index}) }
 	if err != nil {
@@ -187,7 +190,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 	if m.Type == "join" {
 		if rm == nil {
 			rm = &room{chat: c, joined: map[int]bool{}}
-			s.rooms[c.ID] = rm
+			s.relay.rooms[c.ID] = rm
 		}
 		if !rm.joined[id] {
 			rm.joined[id] = true
@@ -199,7 +202,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		fail()
 		return
 	}
-	other := rm.other(id)
+	other := rm.chat.Other(id)
 	switch m.Type {
 	case "leave", "leave-both":
 		delete(rm.joined, id)
@@ -210,7 +213,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 			s.reset(rm, id)
 		}
 		if len(rm.joined) == 0 {
-			delete(s.rooms, c.ID)
+			delete(s.relay.rooms, c.ID)
 		}
 		return
 	}
@@ -264,7 +267,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 			s.send(other, event{Type: "received", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, From: id})
 		}
 	case "fragment":
-		target := s.peers[other]
+		target := s.relay.peers[other]
 		if !rm.ready[id] || !rm.ready[other] || target == nil || !hexID(m.ID) || rm.canceled[m.ID] || m.Count < 1 || m.Count > maxChunks || m.Index < 0 || m.Index >= m.Count || len(m.Data) > base64.StdEncoding.EncodedLen(chunkBytes) {
 			fail()
 			return

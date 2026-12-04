@@ -1,0 +1,23 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Join.json",
+    "type": "object",
+    "properties": {
+        "type": {
+            "type": "string",
+            "const": "join"
+        },
+        "chat": {
+            "$ref": "#/$defs/ChatID"
+        }
+    },
+    "required": [
+        "type",
+        "chat"
+    ],
+    "$defs": {
+        "ChatID": {
+            "type": "string"
+        }
+    }
+}

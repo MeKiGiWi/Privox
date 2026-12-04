@@ -1,0 +1,771 @@
+openapi: 3.0.0
+info:
+  title: Secret Chats
+  version: 0.0.0
+tags: []
+paths:
+  /api/chats:
+    get:
+      operationId: Api_chats
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/Chat'
+                  - $ref: '#/components/schemas/Error'
+    post:
+      operationId: Api_createChat
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ChatCreated'
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretChat'
+  /api/close:
+    post:
+      operationId: Api_close
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/plain:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+            application/json:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CloseChat'
+  /api/contacts:
+    get:
+      operationId: Api_contacts
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: array
+                    items:
+                      $ref: '#/components/schemas/Contact'
+                  - $ref: '#/components/schemas/Error'
+    post:
+      operationId: Api_contact
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/plain:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+            application/json:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactAction'
+  /api/direct:
+    post:
+      operationId: Api_direct
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ChatCreated'
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectChat'
+  /api/login:
+    post:
+      operationId: Api_login
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/plain:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+            application/json:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /api/logout:
+    post:
+      operationId: Api_logout
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/plain:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+            application/json:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+  /api/me:
+    get:
+      operationId: Api_me
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/User'
+                  - $ref: '#/components/schemas/Error'
+  /api/offline-key:
+    post:
+      operationId: Api_offlineKey
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/plain:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+            application/json:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OfflineKey'
+  /api/register:
+    post:
+      operationId: Api_register
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            text/plain:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+            application/json:
+              schema:
+                anyOf:
+                  - type: boolean
+                    enum:
+                      - true
+                  - $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /api/users:
+    get:
+      operationId: Api_findUser
+      parameters:
+        - name: login
+          in: query
+          required: true
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/User'
+                  - $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Algorithm:
+      type: string
+      enum:
+        - Camellia
+        - MacGuffin
+    Chat:
+      type: object
+      required:
+        - id
+        - a
+        - b
+        - peer
+        - algorithm
+        - mode
+        - padding
+      properties:
+        id:
+          $ref: '#/components/schemas/ChatID'
+        a:
+          $ref: '#/components/schemas/UserID'
+        b:
+          $ref: '#/components/schemas/UserID'
+        peer:
+          type: string
+        algorithm:
+          $ref: '#/components/schemas/Algorithm'
+        mode:
+          $ref: '#/components/schemas/Mode'
+        padding:
+          $ref: '#/components/schemas/Padding'
+        offlinePublic:
+          type: string
+    ChatCreated:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: '#/components/schemas/ChatID'
+    ChatID:
+      type: string
+    CloseChat:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: '#/components/schemas/ChatID'
+    Contact:
+      type: object
+      required:
+        - id
+        - login
+        - status
+      properties:
+        id:
+          $ref: '#/components/schemas/UserID'
+        login:
+          type: string
+        status:
+          $ref: '#/components/schemas/ContactStatus'
+    ContactAction:
+      type: object
+      required:
+        - id
+        - action
+      properties:
+        id:
+          $ref: '#/components/schemas/UserID'
+        action:
+          type: string
+          enum:
+            - request
+            - accept
+            - reject
+            - remove
+            - withdraw
+    ContactStatus:
+      type: string
+      enum:
+        - contact
+        - incoming
+        - outgoing
+    Credentials:
+      type: object
+      required:
+        - login
+        - password
+      properties:
+        login:
+          type: string
+          minLength: 3
+          maxLength: 32
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+    DirectChat:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          $ref: '#/components/schemas/UserID'
+    Epoch:
+      type: string
+    Error:
+      type: object
+      required:
+        - code
+        - error
+      properties:
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        error:
+          type: string
+    ErrorCode:
+      type: string
+      enum:
+        - invalid_input
+        - unauthenticated
+        - forbidden
+        - not_found
+        - conflict
+        - unavailable
+        - internal
+    Mode:
+      type: string
+      enum:
+        - ECB
+        - CBC
+        - PCBC
+        - CFB
+        - OFB
+        - CTR
+        - RandomDelta
+    OfflineKey:
+      type: object
+      required:
+        - public
+      properties:
+        public:
+          type: string
+    Padding:
+      type: string
+      enum:
+        - Zeros
+        - ANSI-X923
+        - PKCS7
+        - ISO10126
+    SecretChat:
+      type: object
+      required:
+        - algorithm
+        - mode
+        - padding
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/Algorithm'
+        mode:
+          $ref: '#/components/schemas/Mode'
+        padding:
+          $ref: '#/components/schemas/Padding'
+      allOf:
+        - $ref: '#/components/schemas/DirectChat'
+    TransferID:
+      type: string
+    User:
+      type: object
+      required:
+        - id
+        - login
+      properties:
+        id:
+          $ref: '#/components/schemas/UserID'
+        login:
+          type: string
+    UserID:
+      type: integer
+      format: int32
+    Wire.Ack:
+      type: object
+      required:
+        - type
+        - ack
+      properties:
+        type:
+          type: string
+          enum:
+            - ack
+        ack:
+          type: string
+    Wire.Cancel:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - cancel
+        offline:
+          type: boolean
+      allOf:
+        - $ref: '#/components/schemas/Wire.Route'
+    Wire.ChatState:
+      type: object
+      required:
+        - type
+        - chat
+        - epoch
+      properties:
+        type:
+          type: string
+          enum:
+            - left
+            - waiting
+            - exchange
+            - ready
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+    Wire.ClientEvent:
+      anyOf:
+        - $ref: '#/components/schemas/Wire.Join'
+        - $ref: '#/components/schemas/Wire.Leave'
+        - $ref: '#/components/schemas/Wire.Rekey'
+        - $ref: '#/components/schemas/Wire.PublicKey'
+        - $ref: '#/components/schemas/Wire.Ready'
+        - $ref: '#/components/schemas/Wire.Fragment'
+        - $ref: '#/components/schemas/Wire.Cancel'
+        - $ref: '#/components/schemas/Wire.Received'
+        - $ref: '#/components/schemas/Wire.Ack'
+        - $ref: '#/components/schemas/Wire.OfflineListen'
+    Wire.Connected:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - connected
+    Wire.ErrorEvent:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - error
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+        id:
+          $ref: '#/components/schemas/TransferID'
+        index:
+          type: integer
+          format: int32
+        offline:
+          type: boolean
+    Wire.Fragment:
+      type: object
+      required:
+        - type
+        - index
+        - count
+        - data
+      properties:
+        type:
+          type: string
+          enum:
+            - fragment
+        index:
+          type: integer
+          format: int32
+        count:
+          type: integer
+          format: int32
+        data:
+          type: string
+        offline:
+          type: boolean
+      allOf:
+        - $ref: '#/components/schemas/Wire.Route'
+    Wire.IncomingFragment:
+      type: object
+      required:
+        - type
+        - index
+        - count
+        - data
+        - from
+        - ack
+      properties:
+        type:
+          type: string
+          enum:
+            - fragment
+        index:
+          type: integer
+          format: int32
+        count:
+          type: integer
+          format: int32
+        data:
+          type: string
+        from:
+          $ref: '#/components/schemas/UserID'
+        ack:
+          type: string
+        offline:
+          type: boolean
+        public:
+          type: string
+      allOf:
+        - $ref: '#/components/schemas/Wire.Route'
+    Wire.Join:
+      type: object
+      required:
+        - type
+        - chat
+      properties:
+        type:
+          type: string
+          enum:
+            - join
+        chat:
+          $ref: '#/components/schemas/ChatID'
+    Wire.Leave:
+      type: object
+      required:
+        - type
+        - chat
+      properties:
+        type:
+          type: string
+          enum:
+            - leave
+            - leave-both
+        chat:
+          $ref: '#/components/schemas/ChatID'
+    Wire.OfflineListen:
+      type: object
+      required:
+        - type
+        - public
+      properties:
+        type:
+          type: string
+          enum:
+            - offline-listen
+        public:
+          type: string
+    Wire.OfflineReady:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - offline-ready
+    Wire.PeerPublicKey:
+      type: object
+      required:
+        - type
+        - chat
+        - epoch
+        - public
+        - from
+      properties:
+        type:
+          type: string
+          enum:
+            - public
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+        public:
+          type: string
+        from:
+          $ref: '#/components/schemas/UserID'
+    Wire.PublicKey:
+      type: object
+      required:
+        - type
+        - chat
+        - epoch
+        - public
+      properties:
+        type:
+          type: string
+          enum:
+            - public
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+        public:
+          type: string
+    Wire.Ready:
+      type: object
+      required:
+        - type
+        - chat
+        - epoch
+      properties:
+        type:
+          type: string
+          enum:
+            - ready
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+    Wire.Received:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - received
+      allOf:
+        - $ref: '#/components/schemas/Wire.Route'
+    Wire.Refresh:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - refresh
+    Wire.Rekey:
+      type: object
+      required:
+        - type
+        - chat
+        - epoch
+      properties:
+        type:
+          type: string
+          enum:
+            - rekey
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+    Wire.Route:
+      type: object
+      required:
+        - chat
+        - epoch
+        - id
+      properties:
+        chat:
+          $ref: '#/components/schemas/ChatID'
+        epoch:
+          $ref: '#/components/schemas/Epoch'
+        id:
+          $ref: '#/components/schemas/TransferID'
+    Wire.ServerEvent:
+      anyOf:
+        - $ref: '#/components/schemas/Wire.Connected'
+        - $ref: '#/components/schemas/Wire.Refresh'
+        - $ref: '#/components/schemas/Wire.OfflineReady'
+        - $ref: '#/components/schemas/Wire.ChatState'
+        - $ref: '#/components/schemas/Wire.PeerPublicKey'
+        - $ref: '#/components/schemas/Wire.IncomingFragment'
+        - $ref: '#/components/schemas/Wire.TransferEvent'
+        - $ref: '#/components/schemas/Wire.ErrorEvent'
+    Wire.TransferEvent:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - published
+            - received
+            - error
+            - cancel
+        index:
+          type: integer
+          format: int32
+        from:
+          $ref: '#/components/schemas/UserID'
+        offline:
+          type: boolean
+      allOf:
+        - $ref: '#/components/schemas/Wire.Route'
+servers:
+  - url: http://localhost:5173
+    description: Local
+    variables: {}

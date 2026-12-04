@@ -1,0 +1,31 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "Leave.json",
+    "type": "object",
+    "properties": {
+        "type": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "leave"
+                },
+                {
+                    "type": "string",
+                    "const": "leave-both"
+                }
+            ]
+        },
+        "chat": {
+            "$ref": "#/$defs/ChatID"
+        }
+    },
+    "required": [
+        "type",
+        "chat"
+    ],
+    "$defs": {
+        "ChatID": {
+            "type": "string"
+        }
+    }
+}

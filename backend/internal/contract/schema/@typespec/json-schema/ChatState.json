@@ -1,0 +1,46 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ChatState.json",
+    "type": "object",
+    "properties": {
+        "type": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "left"
+                },
+                {
+                    "type": "string",
+                    "const": "waiting"
+                },
+                {
+                    "type": "string",
+                    "const": "exchange"
+                },
+                {
+                    "type": "string",
+                    "const": "ready"
+                }
+            ]
+        },
+        "chat": {
+            "$ref": "#/$defs/ChatID"
+        },
+        "epoch": {
+            "$ref": "#/$defs/Epoch"
+        }
+    },
+    "required": [
+        "type",
+        "chat",
+        "epoch"
+    ],
+    "$defs": {
+        "ChatID": {
+            "type": "string"
+        },
+        "Epoch": {
+            "type": "string"
+        }
+    }
+}

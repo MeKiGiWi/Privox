@@ -1,8 +1,8 @@
-import type { Options } from '../crypto/modes'
+import type { components } from '../generated/http'
 
-export interface User { id: number; login: string }
-export interface Contact extends User { status: 'contact' | 'incoming' | 'outgoing' }
-export interface Chat extends Options { id: string; a: number; b: number; peer: string; offlinePublic?: string }
+export type User = components['schemas']['User']
+export type Contact = components['schemas']['Contact']
+export type Chat = components['schemas']['Chat']
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message) }

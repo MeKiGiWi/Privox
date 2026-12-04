@@ -1,17 +1,18 @@
 import { api, ApiError, type Chat, type User } from './http'
-import { base64, chunkBytes, unbase64, type Wire } from './wire'
+import { base64, chunkBytes, unbase64, serverEvent, type Wire, type ServerWire, type IncomingFragment } from './wire'
 import { concat, decode, encode, hex, random } from '../crypto/bytes'
 import { byteLimit } from '../crypto/modes'
 import { type Content } from '../crypto/payload'
 import { type Binding } from '../crypto/envelope'
 import { History, type Message, type OfflineKey } from '../db/history'
 import { runCrypto } from '../workers/client'
+import { KeySession, type ChatStatus } from '../application/keySession'
 
-export type ChatStatus = 'left' | 'waiting' | 'exchange' | 'ready'
+export type { ChatStatus }
 export type Phase = 'Шифрование' | 'Отправка' | 'Получение' | 'Дешифрование'
 export interface Progress { id: string; chat: string; phase: Phase; value: number }
 type Keys = { send: Uint8Array<ArrayBuffer>; receive: Uint8Array<ArrayBuffer> }
-type Session = { status: ChatStatus; epoch: string; abort: AbortController; secret?: bigint; keys?: Keys }
+type Session = KeySession
 type Transfer = {
   id: string; chat: string; epoch: string; abort: AbortController;
   offline?: boolean;
@@ -110,7 +111,7 @@ export class Messenger {
     this.ws = ws
     ws.onmessage = ({data}) => {
       if (this.ws !== ws || this.disposed) return
-      try { this.event(JSON.parse(data)) }
+      try { this.event(serverEvent(JSON.parse(data))) }
       catch { this.hooks.error('Ошибка обработки события сервера') }
     }
     ws.onclose = event => {
@@ -174,7 +175,7 @@ export class Messenger {
 
   private peer(chat: Chat) { return chat.a === this.user.id ? chat.b : chat.a }
 
-  private event(m: Wire) {
+  private event(m: ServerWire) {
     if (m.type === 'connected') {
       this.connected = true
       this.socketEpoch = hex(random(24))
@@ -185,7 +186,6 @@ export class Messenger {
     }
     if (m.type === 'offline-ready') { this.offlineReady = true; void this.flush(); return }
     if (m.type === 'refresh') { this.hooks.refresh(); return }
-    if (m.type === 'ack') return
     if (m.type === 'fragment' && !m.chat && m.ack) {
       this.trySend({ type: 'ack', ack: m.ack }); return
     }
@@ -195,7 +195,7 @@ export class Messenger {
     }
     if (m.type === 'left' || m.type === 'waiting' || m.type === 'exchange') {
       this.invalidate(m.chat)
-      const session: Session = { status: m.type, epoch: m.epoch, abort: new AbortController() }
+      const session = new KeySession(m.type, m.epoch)
       this.status.set(m.chat, session)
       this.joining.delete(m.chat)
       if (m.type === 'left') { this.paused.add(m.chat); this.savePaused() }
@@ -205,13 +205,14 @@ export class Messenger {
       return
     }
     const cached = this.chats.get(m.chat)
-    const chat = cached && m.offline && m.type === 'fragment' && m.public ? { ...cached, offlinePublic: m.public } : cached
-    const session: Session | undefined = m.offline
-      ? { status: 'ready', epoch: m.epoch, abort: this.socketAbort }
+    const offline = 'offline' in m && m.offline
+    const chat = cached && offline && m.type === 'fragment' && m.public ? { ...cached, offlinePublic: m.public } : cached
+    const session: Session | undefined = offline
+      ? new KeySession('ready', m.epoch, this.socketAbort)
       : this.status.get(m.chat)
     if (!session || !chat || session.epoch !== m.epoch) {
-      if (m.offline && m.type === 'fragment' && !chat) { this.ws?.close(); return }
-      if (m.ack) this.trySend({ type: 'ack', ack: m.ack })
+      if (offline && m.type === 'fragment' && !chat) { this.ws?.close(); return }
+      if (m.type === 'fragment' && m.ack) this.trySend({ type: 'ack', ack: m.ack })
       return
     }
     if (m.type === 'public' && m.public) { void this.derive(chat, session, m.public); return }
@@ -224,7 +225,7 @@ export class Messenger {
       } else if (m.type === 'error') this.hooks.error('Сервер отклонил действие')
       return
     }
-    if (!m.id) return
+    if (!('id' in m) || !m.id) return
     if (m.type === 'cancel') {
       this.rememberCanceled(m.epoch, m.id)
       const transfer = this.transfers.get(m.id)
@@ -284,26 +285,16 @@ export class Messenger {
 
   private async generate(chat: string, session: Session) {
     try {
-      const key = await runCrypto<{ secret: bigint; publicKey: string }>({ type: 'generate' }, session.abort.signal)
-      session.abort.signal.throwIfAborted()
-      session.secret = key.secret
-      this.send({ type: 'public', chat, epoch: session.epoch, public: key.publicKey })
+      await session.generate(chat, publicKey => this.send({ type: 'public', chat, epoch: session.epoch, public: publicKey }))
     } catch (error) {
       if (!session.abort.signal.aborted) this.handshakeError(chat, error)
     }
   }
 
   private async derive(chat: Chat, session: Session, publicKey: string) {
-    if (session.secret === undefined) return
-    const secret = session.secret
-    session.secret = undefined
     try {
-      session.keys = await runCrypto<Keys>({
-        type: 'derive', secret, publicKey, chat: chat.id, epoch: session.epoch,
-        own: this.user.id, other: this.peer(chat),
-      }, session.abort.signal)
-      session.abort.signal.throwIfAborted()
-      this.send({ type: 'ready', chat: chat.id, epoch: session.epoch })
+      await session.derive(chat, this.user.id, this.peer(chat), publicKey,
+        () => this.send({ type: 'ready', chat: chat.id, epoch: session.epoch }))
     } catch (error) {
       if (!session.abort.signal.aborted) this.handshakeError(chat.id, error)
     }
@@ -424,7 +415,7 @@ export class Messenger {
 
   private async deliver(chat: Chat, live: Session | undefined, local: Message) {
     const { id } = local
-    const session: Session = live ?? { status: 'ready', epoch: hex(random(24)), abort: this.socketAbort }
+    const session: Session = live ?? new KeySession('ready', hex(random(24)), this.socketAbort)
     const item: Transfer = { id, chat: chat.id, epoch: session.epoch, offline: !live, abort: new AbortController() }
     const signal = item.abort.signal
     this.transfers.set(id, item)
@@ -466,7 +457,7 @@ export class Messenger {
     return { ...data, fileBytes: content.bytes }
   }
 
-  private async fragment(chat: Chat, session: Session, m: Wire) {
+  private async fragment(chat: Chat, session: Session, m: IncomingFragment) {
     const id = m.id!
     const ack = () => this.trySend({ type: 'ack', ack: m.ack })
     const route = { chat: chat.id, epoch: session.epoch, id, offline: m.offline }
@@ -498,7 +489,7 @@ export class Messenger {
       current.abort.signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
     }
     if (item.chat !== chat.id || item.epoch !== session.epoch || item.incoming?.count !== m.count) { ack(); return }
-    const receipt = item.incoming
+    const receipt = item.incoming!
     const signal = item.abort.signal
     if (m.offline && m.ack) receipt.acks.add(m.ack)
     if (receipt.complete || receipt.seen.has(m.index)) { if (!m.offline) ack(); return }
