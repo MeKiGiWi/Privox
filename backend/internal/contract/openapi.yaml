@@ -107,25 +107,6 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ContactAction'
-  /api/direct:
-    post:
-      operationId: Api_direct
-      parameters: []
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            application/json:
-              schema:
-                anyOf:
-                  - $ref: '#/components/schemas/ChatCreated'
-                  - $ref: '#/components/schemas/Error'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DirectChat'
   /api/login:
     post:
       operationId: Api_login
@@ -363,13 +344,6 @@ components:
           type: string
           minLength: 8
           maxLength: 72
-    DirectChat:
-      type: object
-      required:
-        - id
-      properties:
-        id:
-          $ref: '#/components/schemas/UserID'
     Epoch:
       type: string
     Error:
@@ -419,18 +393,19 @@ components:
     SecretChat:
       type: object
       required:
+        - id
         - algorithm
         - mode
         - padding
       properties:
+        id:
+          $ref: '#/components/schemas/UserID'
         algorithm:
           $ref: '#/components/schemas/Algorithm'
         mode:
           $ref: '#/components/schemas/Mode'
         padding:
           $ref: '#/components/schemas/Padding'
-      allOf:
-        - $ref: '#/components/schemas/DirectChat'
     TransferID:
       type: string
     User:

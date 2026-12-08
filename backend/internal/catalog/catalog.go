@@ -189,25 +189,6 @@ func (c *SQLiteRepository) Lookup(id int, chatID string) (Chat, error) {
 	err := c.db.QueryRow(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END),coalesce((SELECT public FROM offline_keys WHERE user=CASE WHEN a=?1 THEN b ELSE a END),'') FROM chats WHERE id=? AND closed=0 AND ? IN (a,b)`, id, chatID, id).Scan(&v.ID, &v.A, &v.B, &v.Algorithm, &v.Mode, &v.Padding, &v.Peer, &v.OfflinePublic)
 	return v, err
 }
-func (c *SQLiteRepository) Direct(id, other int) (string, bool, error) {
-	if other <= 0 || other == id {
-		return "", false, ErrInvalid
-	}
-	var chatID string
-	err := c.db.QueryRow(`SELECT id FROM chats WHERE closed=0 AND ((a=?1 AND b=?2) OR (a=?2 AND b=?1)) ORDER BY rowid DESC LIMIT 1`, id, other).Scan(&chatID)
-	if errors.Is(err, sql.ErrNoRows) {
-		chatID = Token()
-		result, e := c.db.Exec(`INSERT INTO chats(id,a,b,algorithm,mode,padding) SELECT ?,?,id,'Camellia','CTR','PKCS7' FROM users WHERE id=?`, chatID, id, other)
-		if e != nil {
-			return "", false, e
-		}
-		if !affected(result, nil) {
-			return "", false, ErrNotFound
-		}
-		return chatID, true, nil
-	}
-	return chatID, false, err
-}
 func among(v, list string) bool {
 	return v != "" && !strings.Contains(v, " ") && strings.Contains(" "+list+" ", " "+v+" ")
 }

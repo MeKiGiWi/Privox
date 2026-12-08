@@ -187,20 +187,6 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, v)
-	case "POST /api/direct":
-		var v struct{ ID int }
-		if !read(w, r, &v) {
-			return
-		}
-		chatID, created, err := s.catalog.Direct(id, v.ID)
-		if err != nil {
-			failure(w, err)
-			return
-		}
-		if created {
-			s.relay.notify(id, v.ID)
-		}
-		jsonOut(w, map[string]string{"id": chatID})
 	case "POST /api/chats":
 		var v struct {
 			ID                       int

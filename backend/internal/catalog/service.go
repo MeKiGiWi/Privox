@@ -16,7 +16,6 @@ type Repository interface {
 	ContactAction(id, other int, action string) (int, error)
 	Chats(id int) ([]Chat, error)
 	Lookup(id int, chatID string) (Chat, error)
-	Direct(id, other int) (string, bool, error)
 	CreateChat(id, other int, algorithm, mode, padding string) (string, error)
 	Close(id int, chatID string) (Chat, error)
 	RegisterOffline(id int, public string) ([]int, error)
@@ -62,12 +61,6 @@ func (c *Catalog) ContactAction(id, other int, action string) (int, error) {
 }
 func (c *Catalog) Chats(id int) ([]Chat, error)               { return c.repository.Chats(id) }
 func (c *Catalog) Lookup(id int, chatID string) (Chat, error) { return c.repository.Lookup(id, chatID) }
-func (c *Catalog) Direct(id, other int) (string, bool, error) {
-	if other <= 0 || other == id {
-		return "", false, ErrInvalid
-	}
-	return c.repository.Direct(id, other)
-}
 func (c *Catalog) CreateChat(id, other int, algorithm, mode, padding string) (string, error) {
 	if other <= 0 || other == id {
 		return "", ErrInvalid

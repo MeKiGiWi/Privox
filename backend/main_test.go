@@ -105,14 +105,7 @@ func TestServerAccess(t *testing.T) {
 	request("POST", "/api/close", payload, a, 404)
 	request("POST", "/api/contacts", c(2, "remove"), a, 200)
 	request("POST", "/api/chats", create(2, "CTR"), a, 403)
-	request("POST", "/api/direct", c(2, ""), nil, 401)
-	request("POST", "/api/direct", c(1, ""), a, 400)
-	request("POST", "/api/direct", map[string]any{"id": 99999}, a, 404)
-	direct := request("POST", "/api/direct", map[string]any{"id": 2}, a, 200).Body.String()
-	reused := request("POST", "/api/direct", map[string]any{"id": 1}, b, 200).Body.String()
-	if direct != reused {
-		t.Fatal("the other participant did not open the same direct conversation")
-	}
+	request("POST", "/api/direct", map[string]any{"id": 2}, a, 404)
 	request("POST", "/api/logout", nil, a, 200)
 	request("GET", "/api/me", nil, a, 401)
 }

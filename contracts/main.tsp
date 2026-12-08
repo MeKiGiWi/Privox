@@ -44,8 +44,7 @@ model Chat {
 }
 model ChatCreated { id: ChatID }
 model ContactAction { id: UserID; action: "request" | "accept" | "reject" | "remove" | "withdraw" }
-model DirectChat { id: UserID }
-model SecretChat extends DirectChat { algorithm: Algorithm; mode: Mode; padding: Padding }
+model SecretChat { id: UserID; algorithm: Algorithm; mode: Mode; padding: Padding }
 model CloseChat { id: ChatID }
 model OfflineKey { public: string }
 
@@ -58,7 +57,6 @@ model OfflineKey { public: string }
   @get @route("/contacts") contacts(): Contact[] | Error;
   @post @route("/contacts") contact(@body body: ContactAction): true | Error;
   @get @route("/chats") chats(): Chat[] | Error;
-  @post @route("/direct") direct(@body body: DirectChat): ChatCreated | Error;
   @post @route("/chats") createChat(@body body: SecretChat): ChatCreated | Error;
   @post @route("/close") close(@body body: CloseChat): true | Error;
   @post @route("/offline-key") offlineKey(@body body: OfflineKey): true | Error;

@@ -204,21 +204,6 @@ func (m *MemoryRepository) Lookup(id int, chatID string) (Chat, error) {
 	c.OfflinePublic = m.offline[c.Other(id)]
 	return c, nil
 }
-func (m *MemoryRepository) Direct(id, other int) (string, bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, c := range m.chats {
-		if pair(c.A, c.B) == pair(id, other) {
-			return c.ID, false, nil
-		}
-	}
-	if m.users[other].id == 0 {
-		return "", false, ErrNotFound
-	}
-	idChat := Token()
-	m.chats[idChat] = Chat{ID: idChat, A: id, B: other, Algorithm: "Camellia", Mode: "CTR", Padding: "PKCS7"}
-	return idChat, true, nil
-}
 func (m *MemoryRepository) CreateChat(id, other int, algorithm, mode, padding string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
