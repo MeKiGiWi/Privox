@@ -92,7 +92,7 @@ func TestServerAccess(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || info.ID == "" {
 		t.Fatal("missing chat ID")
 	}
-	if _, err := s.lookup(3, info.ID); err != sql.ErrNoRows {
+	if _, err := s.relay.lookup(3, info.ID); err != sql.ErrNoRows {
 		t.Fatalf("unauthorized chat access: %v", err)
 	}
 	payload := map[string]string{"id": info.ID}
@@ -107,9 +107,9 @@ func TestServerAccess(t *testing.T) {
 	request("POST", "/api/chats", create(2, "CTR"), a, 403)
 	request("POST", "/api/direct", c(2, ""), nil, 401)
 	request("POST", "/api/direct", c(1, ""), a, 400)
-	request("POST", "/api/direct", c(99999, ""), a, 404)
-	direct := request("POST", "/api/direct", c(2, ""), a, 200).Body.String()
-	reused := request("POST", "/api/direct", c(1, ""), b, 200).Body.String()
+	request("POST", "/api/direct", map[string]any{"id": 99999}, a, 404)
+	direct := request("POST", "/api/direct", map[string]any{"id": 2}, a, 200).Body.String()
+	reused := request("POST", "/api/direct", map[string]any{"id": 1}, b, 200).Body.String()
 	if direct != reused {
 		t.Fatal("the other participant did not open the same direct conversation")
 	}

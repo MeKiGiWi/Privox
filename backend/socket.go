@@ -68,7 +68,7 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 		close(done)
 		ws.Close()
 		s.relay.mu.Lock()
-		s.detach(p)
+		s.relay.detach(p)
 		s.relay.mu.Unlock()
 		if p.offline != nil {
 			_ = p.offline.Close()
@@ -83,12 +83,12 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 		return
 	}
 	if old := s.relay.peers[id]; old != nil {
-		s.detach(old)
+		s.relay.detach(old)
 		_ = old.ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "Connection replaced"), time.Now().Add(time.Second))
 		old.ws.Close()
 	}
 	s.relay.peers[id] = p
-	s.send(id, event{Type: "connected"})
+	s.relay.send(id, event{Type: "connected"})
 	s.relay.mu.Unlock()
 	go s.consume(p, stream, done)
 	go func() {
@@ -147,7 +147,7 @@ func (s *server) consume(p *peer, stream <-chan amqp.Delivery, done <-chan struc
 				m.Ack = catalog.Token()
 				d.Body = nil
 				p.pending[m.Ack] = delivery{event{Chat: m.Chat, Epoch: m.Epoch, ID: m.ID}, d}
-				if !s.send(p.id, m) {
+				if !s.relay.send(p.id, m) {
 					s.relay.mu.Unlock()
 					return
 				}
@@ -181,8 +181,8 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		return
 	}
 	rm := s.relay.rooms[m.Chat]
-	c, err := s.lookup(id, m.Chat)
-	fail := func() { s.send(id, event{Type: "error", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index}) }
+	c, err := s.relay.lookup(id, m.Chat)
+	fail := func() { s.relay.send(id, event{Type: "error", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index}) }
 	if err != nil {
 		fail()
 		return
@@ -194,7 +194,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		}
 		if !rm.joined[id] {
 			rm.joined[id] = true
-			s.reset(rm)
+			s.relay.reset(rm)
 		}
 		return
 	}
@@ -208,9 +208,9 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		delete(rm.joined, id)
 		if m.Type == "leave-both" {
 			delete(rm.joined, other)
-			s.reset(rm, id, other)
+			s.relay.reset(rm, id, other)
 		} else {
-			s.reset(rm, id)
+			s.relay.reset(rm, id)
 		}
 		if len(rm.joined) == 0 {
 			delete(s.relay.rooms, c.ID)
@@ -227,7 +227,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 	}
 	switch m.Type {
 	case "rekey":
-		s.reset(rm)
+		s.relay.reset(rm)
 	case "public":
 		bytes, err := hex.DecodeString(m.Public)
 		if err != nil || len(bytes) != 256 || rm.public[id] != "" {
@@ -236,8 +236,8 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		}
 		rm.public[id] = m.Public
 		if rm.public[other] != "" {
-			s.send(id, event{Type: "public", Chat: c.ID, Epoch: rm.epoch, Public: rm.public[other], From: other})
-			s.send(other, event{Type: "public", Chat: c.ID, Epoch: rm.epoch, Public: rm.public[id], From: id})
+			s.relay.send(id, event{Type: "public", Chat: c.ID, Epoch: rm.epoch, Public: rm.public[other], From: other})
+			s.relay.send(other, event{Type: "public", Chat: c.ID, Epoch: rm.epoch, Public: rm.public[id], From: id})
 		}
 	case "ready":
 		if rm.public[id] == "" || rm.public[other] == "" {
@@ -247,7 +247,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		rm.ready[id] = true
 		if rm.ready[other] {
 			for _, target := range []int{id, other} {
-				s.send(target, event{Type: "ready", Chat: c.ID, Epoch: rm.epoch})
+				s.relay.send(target, event{Type: "ready", Chat: c.ID, Epoch: rm.epoch})
 			}
 		}
 	case "cancel":
@@ -256,15 +256,15 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 			return
 		}
 		if len(rm.canceled) >= 4096 {
-			s.reset(rm)
+			s.relay.reset(rm)
 			return
 		}
 		rm.canceled[m.ID] = true
-		s.discard(rm, m.ID)
-		s.send(other, event{Type: "cancel", Chat: c.ID, Epoch: rm.epoch, ID: m.ID})
+		s.relay.discard(rm, m.ID)
+		s.relay.send(other, event{Type: "cancel", Chat: c.ID, Epoch: rm.epoch, ID: m.ID})
 	case "received":
 		if rm.ready[id] && rm.ready[other] && hexID(m.ID) && !rm.canceled[m.ID] {
-			s.send(other, event{Type: "received", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, From: id})
+			s.relay.send(other, event{Type: "received", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, From: id})
 		}
 	case "fragment":
 		target := s.relay.peers[other]
@@ -310,7 +310,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 			fail()
 			return
 		}
-		s.send(id, event{Type: "published", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, Index: m.Index})
+		s.relay.send(id, event{Type: "published", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, Index: m.Index})
 	default:
 		fail()
 	}

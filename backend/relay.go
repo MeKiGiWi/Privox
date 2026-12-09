@@ -11,7 +11,6 @@ import (
 )
 
 type relayState struct {
-	db      *sql.DB
 	broker  *amqp.Connection
 	catalog *catalog.Catalog
 	mu      sync.Mutex
@@ -20,7 +19,7 @@ type relayState struct {
 }
 
 func newRelayState(db *sql.DB, broker *amqp.Connection, c *catalog.Catalog) *relayState {
-	return &relayState{db: db, broker: broker, catalog: c, peers: map[int]*peer{}, rooms: map[string]*room{}}
+	return &relayState{broker: broker, catalog: c, peers: map[int]*peer{}, rooms: map[string]*room{}}
 }
 
 type room struct {
@@ -100,9 +99,6 @@ func (s *relayState) send(id int, m event) bool {
 	return true
 }
 
-func (s *server) send(id int, m event) bool                        { return s.relay.send(id, m) }
-func (s *server) lookup(id int, chat string) (catalog.Chat, error) { return s.relay.lookup(id, chat) }
-func (s *server) detach(p *peer)                                   { s.relay.detach(p) }
 func (s *relayState) detach(p *peer) {
 	if s.peers[p.id] != p {
 		return
@@ -118,7 +114,6 @@ func (s *relayState) detach(p *peer) {
 	}
 	delete(s.peers, p.id)
 }
-func (s *server) reset(rm *room, departed ...int) { s.relay.reset(rm, departed...) }
 func (s *relayState) reset(rm *room, departed ...int) {
 	s.discard(rm, "")
 	rm.epoch = catalog.Token()
@@ -136,7 +131,6 @@ func (s *relayState) reset(rm *room, departed ...int) {
 		s.send(id, event{Type: "left", Chat: rm.chat.ID, Epoch: rm.epoch})
 	}
 }
-func (s *server) discard(rm *room, id string) { s.relay.discard(rm, id) }
 func (s *relayState) discard(rm *room, id string) {
 	for _, user := range []int{rm.chat.A, rm.chat.B} {
 		if p := s.peers[user]; p != nil {
@@ -148,12 +142,4 @@ func (s *relayState) discard(rm *room, id string) {
 			}
 		}
 	}
-}
-
-func affected(result sql.Result, err error) bool {
-	if err != nil {
-		return false
-	}
-	n, err := result.RowsAffected()
-	return err == nil && n > 0
 }

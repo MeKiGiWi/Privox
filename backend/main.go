@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"coursework/internal/catalog"
@@ -33,13 +35,20 @@ func jsonOut(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func bad(w http.ResponseWriter, status int, msg string) {
+	codes := map[int]string{400: "invalid_input", 401: "unauthenticated", 403: "forbidden", 404: "not_found", 409: "conflict", 503: "unavailable"}
+	code := codes[status]
+	if code == "" {
+		code = "internal"
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	jsonOut(w, map[string]string{"error": msg})
+	jsonOut(w, map[string]string{"code": code, "error": msg})
 }
 func read(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(v); err != nil || decoder.Decode(new(any)) != io.EOF {
 		bad(w, 400, "Некорректный запрос")
 		return false
 	}
@@ -102,6 +111,10 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			jsonOut(w, true)
+			return
+		}
+		if !catalog.LoginValid(strings.ToLower(strings.TrimSpace(v.Login))) || len(v.Password) < 8 || len(v.Password) > 72 {
+			bad(w, 400, "Некорректные учётные данные")
 			return
 		}
 		value, expiry, err := s.catalog.Login(v.Login, v.Password)
