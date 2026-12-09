@@ -64,7 +64,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
   const [lastMessages, setLastMessages] = useState<Record<string, Message | undefined>>({})
   const [search, setSearch] = useState('')
-  const [result, setResult] = useState<{ query: string; user?: User; error?: string }>()
   const [target, setTarget] = useState<Contact>()
   const [options, setOptions] = useState(initialOptions)
   const [error, setError] = useState('')
@@ -122,22 +121,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
 
   const query = search.trim().toLowerCase()
   useEffect(() => {
-    if (query.length < 3 || view !== 'chats') return
-    let stale = false
-    const timer = window.setTimeout(async () => {
-      try {
-        const user = await current!.findUser(query)
-        if (!stale) setResult({ query, user })
-      } catch (error) {
-        if (stale) return
-        if (error instanceof ApiError && error.status === 401) report(error)
-        else setResult({ query, error: (error as Error).message })
-      }
-    }, 180)
-    return () => { stale = true; window.clearTimeout(timer) }
-  }, [query, view, report])
-
-  useEffect(() => {
     if (!menuOpen) return
     const outside = (event: PointerEvent) => {
       if (!menu.current?.contains(event.target as Node)) setMenuOpen(false)
@@ -156,17 +139,12 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     }
   }, [menuOpen])
 
-  const selectChat = (id: string) => { setSelected(id); setView('chats'); setSearch(''); setResult(undefined) }
+  const selectChat = (id: string) => { setSelected(id); setView('chats'); setSearch('') }
   const createChat = async (contact: Contact, settings: Options) => {
     if (!current) throw new Error('Мессенджер не подключён')
     const { id } = await current.createSecretChat(contact.id, settings)
     setTarget(undefined); selectChat(id); await refresh()
   }
-  const writeTo = (person: User) => void action(async () => {
-    if (!current) throw new Error('Мессенджер не подключён')
-    const { id } = await current.direct(person.id)
-    selectChat(id); await refresh()
-  })
   const add = async (login: string) => {
     setError('')
     if (!current) throw new Error('Мессенджер не подключён')
@@ -181,7 +159,6 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const hasRequests = contacts.some(contact => contact.status === 'incoming')
   const matches = chats.filter(chat => chat.peer.toLowerCase().includes(query))
     .sort((a, b) => (lastMessages[b.id]?.time ?? 0) - (lastMessages[a.id]?.time ?? 0))
-  const found = result?.query === query && !matches.some(chat => chat.peer === result.user?.login) ? result.user : undefined
   const connection = snapshot?.connected ? 'В сети' : 'Нет соединения'
 
   return <div className="shell">
@@ -198,7 +175,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               </button>
               {menuOpen && <div className="navigation-menu" role="group" aria-label="Главное меню">
                 <button onClick={() => { setMenuOpen(false); setModal('profile') }}>Профиль</button>
-                <button onClick={() => { setMenuOpen(false); setView('contacts'); setSearch(''); setResult(undefined) }}>Контакты
+                <button onClick={() => { setMenuOpen(false); setView('contacts'); setSearch('') }}>Контакты
                   {hasRequests && <span className="request-dot" aria-label="Есть запросы" />}
                 </button>
               </div>}
@@ -208,7 +185,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
               <input aria-label="Поиск" placeholder="Поиск" autoComplete="off" value={search}
                 onChange={event => setSearch(event.target.value)} />
               {search && <button className="search-clear" type="button" aria-label="Очистить поиск"
-                onClick={() => { setSearch(''); setResult(undefined) }}>×</button>}
+                onClick={() => setSearch('')}>×</button>}
             </div>
           </div>
           <section className="chat-list sidebar-scroll" aria-label="Активные чаты">
@@ -223,14 +200,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                 <span className="chat-preview"><strong>{chat.peer}</strong><small>{preview || 'Секретный чат'}</small></span>
               </button>
             })}
-            {found && <div className="search-result">
-              <span className="avatar" aria-hidden="true">{found.login[0].toUpperCase()}</span>
-              <strong>{found.login}</strong>
-              <button disabled={busy} onClick={() => writeTo(found)}>Написать</button>
-            </div>}
-            {query.length >= 3 && !matches.length && !found && <p className="muted sidebar-empty" role="status">
-              {result?.query === query ? result.error : 'Ищем…'}
-            </p>}
+            {query && !matches.length && <p className="muted sidebar-empty" role="status">Чаты не найдены</p>}
           </section>
         </> : <>
           <div className="sidebar-header">
@@ -248,7 +218,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
                   <div className="contact-identity">
                     <span className="avatar" aria-hidden="true">{contact.login[0].toUpperCase()}</span>
                     {value === 'contact'
-                      ? <button className="contact-name" onClick={() => writeTo(contact)}>{contact.login}</button>
+                      ? <button className="contact-name" onClick={() => { setOptions(initialOptions); setTarget(contact) }}>{contact.login}</button>
                       : <strong>{contact.login}</strong>}
                   </div>
                   <div className="actions">

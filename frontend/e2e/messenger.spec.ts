@@ -33,7 +33,7 @@ async function logout(page: Page) {
   await page.getByRole('dialog', { name: 'Профиль' }).getByRole('button', { name: 'Выйти' }).click()
 }
 
-async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page, b: Page) => Promise<void>, defaultChat = false) {
+async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page, b: Page) => Promise<void>) {
   const aContext = await browser.newContext()
   const bContext = await browser.newContext()
   const alice = await aContext.newPage(), bob = await bContext.newPage()
@@ -42,29 +42,21 @@ async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page,
   try {
     await prepare?.(alice, bob)
     await Promise.all([account(alice, aName), account(bob, bName)])
-    if (defaultChat) {
-      await alice.getByRole('textbox', { name: 'Поиск', exact: true }).fill(bName)
-      await alice.getByRole('button', { name: 'Написать', exact: true }).click()
-      for (const page of [alice, bob]) {
-        expect(await (await page.request.get('/api/contacts')).json()).toEqual([])
-      }
-    } else {
-      await Promise.all([alice, bob].map(openContacts))
-      await alice.getByRole('button', { name: 'Добавить контакт' }).click()
-      const add = alice.getByRole('dialog', { name: 'Добавить контакт' })
-      await add.getByLabel('Логин пользователя').fill(bName)
-      await add.getByRole('button', { name: 'Добавить', exact: true }).click()
-      await expect(add).toHaveCount(0)
-      await expect(alice.getByRole('button', { name: 'Отозвать' })).toBeVisible()
-      await bob.getByRole('button', { name: 'Принять' }).click()
-      await alice.getByLabel('Действия контакта ' + bName).click()
-      await alice.getByRole('button', { name: 'Новый секретный чат' }).click()
-      await alice.getByLabel('Алгоритм').selectOption(algorithm)
-      await alice.getByLabel('Режим').selectOption(algorithm === 'MacGuffin' ? 'RandomDelta' : 'CTR')
-      await alice.getByLabel('Набивка').selectOption(algorithm === 'MacGuffin' ? 'Zeros' : 'PKCS7')
-      await alice.getByRole('button', { name: 'Создать чат' }).click()
-    }
-    if (!defaultChat) await bob.getByRole('button', { name: 'Назад из контактов' }).click()
+    await Promise.all([alice, bob].map(openContacts))
+    await alice.getByRole('button', { name: 'Добавить контакт' }).click()
+    const add = alice.getByRole('dialog', { name: 'Добавить контакт' })
+    await add.getByLabel('Логин пользователя').fill(bName)
+    await add.getByRole('button', { name: 'Добавить', exact: true }).click()
+    await expect(add).toHaveCount(0)
+    await expect(alice.getByRole('button', { name: 'Отозвать' })).toBeVisible()
+    await bob.getByRole('button', { name: 'Принять' }).click()
+    await alice.getByLabel('Действия контакта ' + bName).click()
+    await alice.getByRole('button', { name: 'Новый секретный чат' }).click()
+    await alice.getByLabel('Алгоритм').selectOption(algorithm)
+    await alice.getByLabel('Режим').selectOption(algorithm === 'MacGuffin' ? 'RandomDelta' : 'CTR')
+    await alice.getByLabel('Набивка').selectOption(algorithm === 'MacGuffin' ? 'Zeros' : 'PKCS7')
+    await alice.getByRole('button', { name: 'Создать чат' }).click()
+    await bob.getByRole('button', { name: 'Назад из контактов' }).click()
     await bob.getByRole('button', { name: new RegExp(aName + '.*' + algorithm) }).click()
     await Promise.all([ready(alice), ready(bob)])
     return { alice, bob, aName, bName, close: () => Promise.all([aContext.close(), bContext.close()]) }
@@ -469,7 +461,7 @@ test('repeated WebSocket replacement keeps the AMQP connection healthy and delet
 })
 
 test('durable broker delivery works while sender stays logged out', async ({ browser }) => {
-  const pair = await openPair(browser, 'Camellia', undefined, true)
+  const pair = await openPair(browser, 'Camellia')
   const { alice, bob } = pair
   try {
     await alice.setViewportSize({ width: 390, height: 844 })
@@ -518,33 +510,6 @@ test('durable broker delivery works while sender stays logged out', async ({ bro
     await page.getByRole('button', { name: new RegExp(pair.aName + '.*Camellia') }).click()
     await expect(history(page).getByText(text)).toHaveCount(1)
   } finally { await pair.close() }
-})
-
-test('pending message explains the missing key and sends after the first recipient sign-in', async ({ browser }) => {
-  const aContext = await browser.newContext()
-  const bContext = await browser.newContext()
-  const alice = await aContext.newPage(), bob = await bContext.newPage()
-  const suffix = randomBytes(5).toString('hex')
-  const aName = 'alice_' + suffix, bName = 'bob_' + suffix
-  try {
-    expect((await bob.request.post('/api/register', { data: { login: bName, password } })).ok()).toBe(true)
-    await account(alice, aName)
-    await alice.getByRole('textbox', { name: 'Поиск', exact: true }).fill(bName)
-    await alice.getByRole('button', { name: 'Написать' }).click()
-    await expect(alice.getByText('Собеседник офлайн')).toBeVisible()
-    const text = 'Первое сообщение новому пользователю'
-    await sendText(alice, text)
-    const bubble = history(alice).getByRole('article').filter({ hasText: text })
-    await expect(bubble.getByText('Ждёт входа собеседника')).toBeVisible()
-
-    await bob.goto('/')
-    await bob.getByLabel('Логин', { exact: true }).fill(bName)
-    await bob.getByLabel('Пароль').fill(password)
-    await bob.getByRole('button', { name: 'Войти' }).click()
-    await bob.getByRole('button', { name: new RegExp(aName + '.*Camellia') }).click()
-    await expect(history(bob).getByText(text)).toHaveCount(1)
-    await expect(bubble.getByText('Ждёт входа собеседника')).toHaveCount(0)
-  } finally { await Promise.all([aContext.close(), bContext.close()]) }
 })
 
 test('a failed publication is visible and can be retried', async ({ browser }) => {

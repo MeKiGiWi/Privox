@@ -52,22 +52,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/direct": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["Api_direct"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/login": {
         parameters: {
             query?: never;
@@ -203,9 +187,6 @@ export interface components {
             login: string;
             password: string;
         };
-        DirectChat: {
-            id: components["schemas"]["UserID"];
-        };
         Epoch: string;
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -221,10 +202,11 @@ export interface components {
         /** @enum {string} */
         Padding: "Zeros" | "ANSI-X923" | "PKCS7" | "ISO10126";
         SecretChat: {
+            id: components["schemas"]["UserID"];
             algorithm: components["schemas"]["Algorithm"];
             mode: components["schemas"]["Mode"];
             padding: components["schemas"]["Padding"];
-        } & components["schemas"]["DirectChat"];
+        };
         TransferID: string;
         User: {
             id: components["schemas"]["UserID"];
@@ -473,30 +455,6 @@ export interface operations {
                 content: {
                     "text/plain": true | components["schemas"]["Error"];
                     "application/json": true | components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    Api_direct: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DirectChat"];
-            };
-        };
-        responses: {
-            /** @description The request has succeeded. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatCreated"] | components["schemas"]["Error"];
                 };
             };
         };

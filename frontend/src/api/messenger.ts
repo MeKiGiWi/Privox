@@ -65,7 +65,6 @@ export class Messenger {
 
   contactAction(id: number, action: string) { return api('contacts', { id, action }) }
   createSecretChat(id: number, options: Pick<Chat, 'algorithm' | 'mode' | 'padding'>) { return api<{ id: string }>('chats', { id, ...options }) }
-  direct(id: number) { return api<{ id: string }>('direct', { id }) }
   closeChat(id: string) { return api('close', { id }) }
   findUser(login: string) { return api<User>('users?login=' + encodeURIComponent(login)) }
   logout() { return api('logout', {}) }
