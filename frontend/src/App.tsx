@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, ApiError, type Chat, type Contact, type User } from './api/http'
+import { ApiError, type Chat, type Contact, type User } from './api/http'
+import { accounts } from './application/accounts'
 import { Messenger, type ChatStatus } from './api/messenger'
 import { Conversation } from './Conversation'
 import { ProgressRow } from './ProgressRow'
 import { AddContactDialog, SidebarDialog } from './SidebarDialog'
 import { algorithms, modes, paddings, type Options } from './crypto/modes'
-import type { Message } from './db/history'
+import type { Message } from './application/model'
 
 export function App() {
   const [user, setUser] = useState<User | null>()
@@ -15,7 +16,7 @@ export function App() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    void api<User>('me').then(setUser, error => {
+    void accounts.current().then(setUser, error => {
       if (!(error instanceof ApiError && error.status === 401)) setError(error.message)
       setUser(null)
     })
@@ -24,10 +25,10 @@ export function App() {
     event.preventDefault()
     setBusy(true); setError('')
     try {
-      await api(register ? 'register' : 'login', { login, password })
+      await (register ? accounts.register(login, password) : accounts.login(login, password))
       setPassword('')
       if (register) setRegister(false)
-      else setUser(await api<User>('me'))
+      else setUser(await accounts.current())
     } catch (error) { setError((error as Error).message) }
     finally { setBusy(false) }
   }

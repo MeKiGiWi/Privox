@@ -19,11 +19,15 @@ type memoryContact struct {
 	accepted          bool
 }
 type memoryCancel struct{ chat, epoch, id string }
+type memorySession struct {
+	user    int
+	expires time.Time
+}
 
 type MemoryRepository struct {
 	mu        sync.Mutex
 	users     map[int]memoryUser
-	sessions  map[string]int
+	sessions  map[string]memorySession
 	contacts  map[[2]int]memoryContact
 	chats     map[string]Chat
 	offline   map[int]string
@@ -32,7 +36,7 @@ type MemoryRepository struct {
 }
 
 func NewMemoryRepository() *MemoryRepository {
-	return &MemoryRepository{users: map[int]memoryUser{}, sessions: map[string]int{}, contacts: map[[2]int]memoryContact{}, chats: map[string]Chat{}, offline: map[int]string{}, cancelled: map[memoryCancel]bool{}, nextUser: 1}
+	return &MemoryRepository{users: map[int]memoryUser{}, sessions: map[string]memorySession{}, contacts: map[[2]int]memoryContact{}, chats: map[string]Chat{}, offline: map[int]string{}, cancelled: map[memoryCancel]bool{}, nextUser: 1}
 }
 func pair(a, b int) [2]int {
 	if a > b {
@@ -44,7 +48,12 @@ func (m *MemoryRepository) Authenticate(token string) (int, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := Digest(token)
-	return m.sessions[key], key
+	session := m.sessions[key]
+	if session.user == 0 || !session.expires.After(time.Now()) {
+		delete(m.sessions, key)
+		return 0, key
+	}
+	return session.user, key
 }
 func (m *MemoryRepository) Register(login, password string) error {
 	m.mu.Lock()
@@ -71,8 +80,9 @@ func (m *MemoryRepository) Login(login, password string) (string, time.Time, err
 	for _, u := range m.users {
 		if u.login == login && bcrypt.CompareHashAndPassword(u.hash, []byte(password)) == nil {
 			token := Token()
-			m.sessions[Digest(token)] = u.id
-			return token, time.Now().Add(24 * time.Hour), nil
+			expires := time.Now().Add(24 * time.Hour)
+			m.sessions[Digest(token)] = memorySession{user: u.id, expires: expires}
+			return token, expires, nil
 		}
 	}
 	return "", time.Time{}, ErrUnauthorized

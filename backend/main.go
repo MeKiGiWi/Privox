@@ -25,7 +25,7 @@ type server struct {
 }
 
 func newServer(db *sql.DB, broker *amqp.Connection) *server {
-	s := &server{db: db, catalog: catalog.New(db), broker: broker}
+	s := &server{db: db, catalog: catalog.NewWithRepository(catalog.NewSQLiteRepository(db)), broker: broker}
 	s.relay = newRelayState(db, broker, s.catalog)
 	return s
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
  import { type Chat } from './api/http'
 import { type Messenger } from './api/messenger'
-import { type Message } from './db/history'
+import { type Message } from './application/model'
 import { ProgressRow } from './ProgressRow'
 
 const images = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp']
@@ -53,7 +53,7 @@ export function Conversation({ chat, client, user, report }: {
   const scroll = useRef<HTMLDivElement>(null)
   const sending = reading
   const snapshot = client.snapshot
-  const active = (id: string) => snapshot.progress.some(item => item.id === id)
+  const isTransferActive = (id: string) => snapshot.progress.some(item => item.id === id)
 
   useEffect(() => {
     const subscription = client.watchHistory(chat.id).subscribe({ next: setHistory, error: report })
@@ -77,13 +77,13 @@ export function Conversation({ chat, client, user, report }: {
       {!history.length && <p className="muted empty-history">История пока пуста</p>}
       {history.map(message => <article key={message.id} className={message.from === user ? 'message own' : 'message'}>
         {message.kind === 'text' ? <p className="message-text">{message.text}</p> : message.pending ? <p>{message.name}</p> : <Attachment message={message} report={report} />}
-        {message.pending && message.sendError && !active(message.id) &&
+        {message.pending && message.sendError && !isTransferActive(message.id) &&
           <small className="send-error">{message.sendError}</small>}
         {message.pending && <small className="queued">
           {client.pendingStatus(chat, message)}
-          {message.sendError && !active(message.id) &&
+          {message.sendError && !isTransferActive(message.id) &&
             <button type="button" onClick={() => void client.retry(chat, message).catch(report)}>Повторить</button>}
-          {!active(message.id) && <button type="button" onClick={() => client.abort(message.id)}>Отменить</button>}
+          {!isTransferActive(message.id) && <button type="button" onClick={() => client.abort(message.id)}>Отменить</button>}
         </small>}
         {message.stored && <small className="queued">Принято сервером</small>}
         <time dateTime={new Date(message.time).toISOString()}>{new Date(message.time).toLocaleString('ru', { dateStyle: 'short', timeStyle: 'short' })}</time>

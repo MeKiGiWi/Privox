@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"database/sql"
 	"strings"
 	"time"
 )
@@ -28,17 +27,20 @@ type Repository interface {
 
 type Catalog struct{ repository Repository }
 
-func New(db *sql.DB) *Catalog                              { return NewWithRepository(NewSQLiteRepository(db)) }
+func validCredentials(login, password string) bool {
+	return LoginValid(strings.ToLower(strings.TrimSpace(login))) && len(password) >= 8 && len(password) <= 72
+}
+
 func NewWithRepository(repository Repository) *Catalog     { return &Catalog{repository: repository} }
 func (c *Catalog) Authenticate(token string) (int, string) { return c.repository.Authenticate(token) }
 func (c *Catalog) Register(login, password string) error {
-	if !LoginValid(strings.ToLower(strings.TrimSpace(login))) || len(password) < 8 || len(password) > 72 {
+	if !validCredentials(login, password) {
 		return ErrInvalid
 	}
 	return c.repository.Register(login, password)
 }
 func (c *Catalog) Login(login, password string) (string, time.Time, error) {
-	if !LoginValid(strings.ToLower(strings.TrimSpace(login))) || len(password) < 8 || len(password) > 72 {
+	if !validCredentials(login, password) {
 		return "", time.Time{}, ErrInvalid
 	}
 	return c.repository.Login(login, password)
