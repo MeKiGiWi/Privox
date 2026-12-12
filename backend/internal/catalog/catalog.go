@@ -58,9 +58,9 @@ func (c Chat) Other(id int) int {
 	return c.A
 }
 
-type Catalog struct{ db *sql.DB }
+type SQLiteRepository struct{ db *sql.DB }
 
-func New(db *sql.DB) *Catalog { return &Catalog{db: db} }
+func NewSQLiteRepository(db *sql.DB) *SQLiteRepository { return &SQLiteRepository{db: db} }
 func Token() string {
 	var b [24]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -69,7 +69,7 @@ func Token() string {
 	return hex.EncodeToString(b[:])
 }
 func Digest(s string) string { b := sha256.Sum256([]byte(s)); return hex.EncodeToString(b[:]) }
-func (c *Catalog) Authenticate(token string) (int, string) {
+func (c *SQLiteRepository) Authenticate(token string) (int, string) {
 	if token == "" {
 		return 0, ""
 	}
@@ -78,7 +78,7 @@ func (c *Catalog) Authenticate(token string) (int, string) {
 	_ = c.db.QueryRow("SELECT user FROM sessions WHERE token=? AND expires>?", key, time.Now().Unix()).Scan(&id)
 	return id, key
 }
-func (c *Catalog) Register(login, password string) error {
+func (c *SQLiteRepository) Register(login, password string) error {
 	login = strings.ToLower(strings.TrimSpace(login))
 	if !LoginValid(login) || len(password) < 8 || len(password) > 72 {
 		return ErrInvalid
@@ -92,7 +92,7 @@ func (c *Catalog) Register(login, password string) error {
 	}
 	return nil
 }
-func (c *Catalog) Login(login, password string) (string, time.Time, error) {
+func (c *SQLiteRepository) Login(login, password string) (string, time.Time, error) {
 	login = strings.ToLower(strings.TrimSpace(login))
 	var id int
 	var h []byte
@@ -106,24 +106,24 @@ func (c *Catalog) Login(login, password string) (string, time.Time, error) {
 	}
 	return value, expiry, nil
 }
-func (c *Catalog) Logout(key string) error {
+func (c *SQLiteRepository) Logout(key string) error {
 	_, err := c.db.Exec("DELETE FROM sessions WHERE token=?", key)
 	return err
 }
-func (c *Catalog) Me(id int) (User, error) {
+func (c *SQLiteRepository) Me(id int) (User, error) {
 	var u User
 	u.ID = id
 	err := c.db.QueryRow("SELECT login FROM users WHERE id=?", id).Scan(&u.Login)
 	return u, err
 }
-func (c *Catalog) FindUser(id int, login string) (User, error) {
+func (c *SQLiteRepository) FindUser(id int, login string) (User, error) {
 	u := User{Login: strings.ToLower(strings.TrimSpace(login))}
 	if c.db.QueryRow("SELECT id FROM users WHERE login=? AND id<>?", u.Login, id).Scan(&u.ID) != nil {
 		return u, ErrNotFound
 	}
 	return u, nil
 }
-func (c *Catalog) Contacts(id int) ([]Contact, error) {
+func (c *SQLiteRepository) Contacts(id int) ([]Contact, error) {
 	rows, err := c.db.Query(`SELECT u.id,u.login,CASE WHEN accepted=1 THEN 'contact' WHEN sender=? THEN 'outgoing' ELSE 'incoming' END FROM contacts JOIN users u ON u.id=CASE WHEN sender=? THEN recipient ELSE sender END WHERE ? IN(sender,recipient) ORDER BY u.login`, id, id, id)
 	if err != nil {
 		return nil, err
@@ -146,7 +146,7 @@ func affected(result sql.Result, err error) bool {
 	n, err := result.RowsAffected()
 	return err == nil && n > 0
 }
-func (c *Catalog) ContactAction(id, other int, action string) (int, error) {
+func (c *SQLiteRepository) ContactAction(id, other int, action string) (int, error) {
 	if other <= 0 || other == id {
 		return 0, ErrInvalid
 	}
@@ -168,7 +168,7 @@ func (c *Catalog) ContactAction(id, other int, action string) (int, error) {
 	}
 	return other, nil
 }
-func (c *Catalog) Chats(id int) ([]Chat, error) {
+func (c *SQLiteRepository) Chats(id int) ([]Chat, error) {
 	rows, err := c.db.Query(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END),coalesce((SELECT public FROM offline_keys WHERE user=CASE WHEN a=?1 THEN b ELSE a END),'') FROM chats WHERE closed=0 AND ? IN(a,b) ORDER BY rowid DESC`, id, id)
 	if err != nil {
 		return nil, err
@@ -184,12 +184,12 @@ func (c *Catalog) Chats(id int) ([]Chat, error) {
 	}
 	return list, rows.Err()
 }
-func (c *Catalog) Lookup(id int, chatID string) (Chat, error) {
+func (c *SQLiteRepository) Lookup(id int, chatID string) (Chat, error) {
 	var v Chat
 	err := c.db.QueryRow(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END),coalesce((SELECT public FROM offline_keys WHERE user=CASE WHEN a=?1 THEN b ELSE a END),'') FROM chats WHERE id=? AND closed=0 AND ? IN (a,b)`, id, chatID, id).Scan(&v.ID, &v.A, &v.B, &v.Algorithm, &v.Mode, &v.Padding, &v.Peer, &v.OfflinePublic)
 	return v, err
 }
-func (c *Catalog) Direct(id, other int) (string, bool, error) {
+func (c *SQLiteRepository) Direct(id, other int) (string, bool, error) {
 	if other <= 0 || other == id {
 		return "", false, ErrInvalid
 	}
@@ -211,7 +211,7 @@ func (c *Catalog) Direct(id, other int) (string, bool, error) {
 func among(v, list string) bool {
 	return v != "" && !strings.Contains(v, " ") && strings.Contains(" "+list+" ", " "+v+" ")
 }
-func (c *Catalog) CreateChat(id, other int, algorithm, mode, padding string) (string, error) {
+func (c *SQLiteRepository) CreateChat(id, other int, algorithm, mode, padding string) (string, error) {
 	if !among(algorithm, "Camellia MacGuffin") || !among(mode, "ECB CBC PCBC CFB OFB CTR RandomDelta") || !among(padding, "Zeros ANSI-X923 PKCS7 ISO10126") {
 		return "", ErrInvalid
 	}
@@ -221,14 +221,14 @@ func (c *Catalog) CreateChat(id, other int, algorithm, mode, padding string) (st
 	}
 	return chatID, nil
 }
-func (c *Catalog) Close(id int, chatID string) (Chat, error) {
+func (c *SQLiteRepository) Close(id int, chatID string) (Chat, error) {
 	v, err := c.Lookup(id, chatID)
 	if err != nil || !affected(c.db.Exec("UPDATE chats SET closed=1 WHERE id=?", chatID)) {
 		return v, ErrNotFound
 	}
 	return v, nil
 }
-func (c *Catalog) RegisterOffline(id int, public string) ([]int, error) {
+func (c *SQLiteRepository) RegisterOffline(id int, public string) ([]int, error) {
 	result, err := c.db.Exec("INSERT INTO offline_keys VALUES(?,?) ON CONFLICT(user) DO NOTHING", id, public)
 	if err != nil {
 		return nil, err
@@ -254,17 +254,17 @@ func (c *Catalog) RegisterOffline(id int, public string) ([]int, error) {
 	}
 	return ids, rows.Err()
 }
-func (c *Catalog) OfflinePublic(id int) (string, error) {
+func (c *SQLiteRepository) OfflinePublic(id int) (string, error) {
 	var key string
 	err := c.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", id).Scan(&key)
 	return key, err
 }
-func (c *Catalog) CancelOffline(chat, epoch, id string, expires int64) error {
+func (c *SQLiteRepository) CancelOffline(chat, epoch, id string, expires int64) error {
 	_, _ = c.db.Exec("DELETE FROM offline_cancel WHERE expires<?", time.Now().Unix())
 	_, err := c.db.Exec("INSERT OR IGNORE INTO offline_cancel VALUES(?,?,?,?)", chat, epoch, id, expires)
 	return err
 }
-func (c *Catalog) OfflineCanceled(chat, epoch, id string) bool {
+func (c *SQLiteRepository) OfflineCanceled(chat, epoch, id string) bool {
 	var marked int
 	return c.db.QueryRow("SELECT 1 FROM offline_cancel WHERE chat=? AND epoch=? AND id=?", chat, epoch, id).Scan(&marked) == nil
 }

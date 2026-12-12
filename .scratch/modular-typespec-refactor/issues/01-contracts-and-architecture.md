@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] HTTP-модели, стабильные коды ошибок и различимые варианты WebSocket-событий описаны в TypeSpec.
 - [ ] Генерация воспроизводима одной командой и не требует ручного редактирования результата.

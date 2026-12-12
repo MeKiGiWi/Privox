@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { liveQuery } from 'dexie'
 import { api, ApiError, type Chat, type Contact, type User } from './api/http'
 import { Messenger, type ChatStatus } from './api/messenger'
 import { Conversation } from './Conversation'
@@ -81,10 +80,10 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     const current = messenger.current
     const serial = ++requests.current
     try {
-      const [nextContacts, nextChats] = await Promise.all([api<Contact[]>('contacts'), api<Chat[]>('chats')])
-      if (!current || current !== messenger.current || serial !== requests.current) return
+      if (!current) return
+      const { contacts: nextContacts, chats: nextChats } = await current.loadWorkspace()
+      if (current !== messenger.current || serial !== requests.current) return
       setContacts(nextContacts); setChats(nextChats)
-      current.setChats(nextChats)
     } catch (error) {
       if (current && current === messenger.current) report(error)
     }
@@ -107,18 +106,18 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     finally { setBusy(false) }
   }
   const contactAction = (id: number, actionName: string) => action(async () => {
-    await api('contacts', { id, action: actionName }); await refresh()
+    if (!current) return
+    await current.contactAction(id, actionName); await refresh()
   })
   const current = messenger.current
   useEffect(() => {
     if (!current) return
-    const subscription = liveQuery(async () => Object.fromEntries(await Promise.all(
-      chats.map(async chat => [chat.id, await current.db.last(chat.id)] as const),
-    ))).subscribe({ next: setLastMessages, error: report })
+    const subscription = current.watchLastMessages(chats).subscribe({ next: setLastMessages, error: report })
     return () => subscription.unsubscribe()
   }, [current, chats, report])
   const active = chats.find(chat => chat.id === selected)
-  const status = active ? current?.status.get(active.id)?.status ?? (current?.isPaused(active.id) ? 'left' : 'exchange') : 'left'
+  const snapshot = current?.snapshot
+  const status = active ? snapshot?.status[active.id] ?? (current?.isPaused(active.id) ? 'left' : 'exchange') : 'left'
 
   const query = search.trim().toLowerCase()
   useEffect(() => {
@@ -126,7 +125,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
     let stale = false
     const timer = window.setTimeout(async () => {
       try {
-        const user = await api<User>('users?login=' + encodeURIComponent(query))
+        const user = await current!.findUser(query)
         if (!stale) setResult({ query, user })
       } catch (error) {
         if (stale) return
@@ -158,17 +157,20 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
 
   const selectChat = (id: string) => { setSelected(id); setView('chats'); setSearch(''); setResult(undefined) }
   const createChat = async (contact: Contact, settings: Options) => {
-    const { id } = await api<{ id: string }>('chats', { id: contact.id, ...settings })
+    if (!current) throw new Error('Мессенджер не подключён')
+    const { id } = await current.createSecretChat(contact.id, settings)
     setTarget(undefined); selectChat(id); await refresh()
   }
   const writeTo = (person: User) => void action(async () => {
-    const { id } = await api<{ id: string }>('direct', { id: person.id })
+    if (!current) throw new Error('Мессенджер не подключён')
+    const { id } = await current.direct(person.id)
     selectChat(id); await refresh()
   })
   const add = async (login: string) => {
     setError('')
-    const person = await api<User>('users?login=' + encodeURIComponent(login))
-    await api('contacts', { id: person.id, action: 'request' })
+    if (!current) throw new Error('Мессенджер не подключён')
+    const person = await current.findUser(login)
+    await current.contactAction(person.id, 'request')
     setModal(undefined); await refresh()
   }
 
@@ -179,7 +181,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
   const matches = chats.filter(chat => chat.peer.toLowerCase().includes(query))
     .sort((a, b) => (lastMessages[b.id]?.time ?? 0) - (lastMessages[a.id]?.time ?? 0))
   const found = result?.query === query && !matches.some(chat => chat.peer === result.user?.login) ? result.user : undefined
-  const connection = current?.connected ? 'В сети' : 'Нет соединения'
+  const connection = snapshot?.connected ? 'В сети' : 'Нет соединения'
 
   return <div className="shell">
     {error && <div className="notice" role="alert"><span>{error}</span><button aria-label="Скрыть ошибку" onClick={() => setError('')}>×</button></div>}
@@ -266,26 +268,26 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           </div>
           <button className="contact-add" aria-label="Добавить контакт" onClick={() => setModal('add')}>+</button>
         </>}
-        <span className={current?.connected ? 'connection-dot online' : 'connection-dot'} role="status" aria-label={connection} title={connection} />
+        <span className={snapshot?.connected ? 'connection-dot online' : 'connection-dot'} role="status" aria-label={connection} title={connection} />
       </aside>
       {active && current ? <main className="main" key={active.id}>
         <div className="chat-heading">
           <div className="chat-identity">
             <button className="back" aria-label="Назад к чатам" onClick={() => { setSelected(''); setView('chats') }}>‹</button>
             <span className="avatar" aria-hidden="true">{active.peer[0].toUpperCase()}</span>
-            <div><h2>{active.peer}</h2><p role="status">{current.connected ? connectionLabels[status] : 'Нет соединения'}</p></div>
+            <div><h2>{active.peer}</h2><p role="status">{snapshot!.connected ? connectionLabels[status] : 'Нет соединения'}</p></div>
           </div>
           <details className="chat-menu">
             <summary aria-label="Действия чата">⋯</summary>
             <div className="chat-menu-items">
               <p className="muted">{active.algorithm} · {active.mode} · {active.padding}</p>
               {status === 'left'
-                ? <button disabled={!current.connected} onClick={() => { try { current.join(active.id) } catch (e) { report(e) } }}>Возобновить доставку</button>
-                : <><button disabled={!current.connected} onClick={() => { try { current.leave(active.id, false) } catch (e) { report(e) } }}>Отключиться</button>
-                  <button disabled={!current.connected} onClick={() => { try { current.leave(active.id, true) } catch (e) { report(e) } }}>Отключить обоих</button></>}
+                ? <button disabled={!snapshot!.connected} onClick={() => { try { current.join(active.id) } catch (e) { report(e) } }}>Возобновить доставку</button>
+                : <><button disabled={!snapshot!.connected} onClick={() => { try { current.leave(active.id, false) } catch (e) { report(e) } }}>Отключиться</button>
+                  <button disabled={!snapshot!.connected} onClick={() => { try { current.leave(active.id, true) } catch (e) { report(e) } }}>Отключить обоих</button></>}
               <button className="danger" disabled={busy} onClick={() => void action(async () => {
                 if (!window.confirm('Закрыть секретный чат для обоих участников?')) return
-                await api('close', { id: active.id }); setSelected(''); await refresh()
+                await current.closeChat(active.id); setSelected(''); await refresh()
               })}>Закрыть чат</button>
             </div>
           </details>
@@ -293,8 +295,8 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         <Conversation chat={active} client={current} user={user.id} report={report} />
       </main> : <main className="empty"><p>Выберите чат или найдите пользователя</p></main>}
     </div>
-    {current && [...current.progress.values()].some(p => p.chat !== active?.id) && <div className="floating card">
-      {[...current.progress.values()].filter(p => p.chat !== active?.id).map(item =>
+    {current && snapshot!.progress.some(p => p.chat !== active?.id) && <div className="floating card">
+      {snapshot!.progress.filter(p => p.chat !== active?.id).map(item =>
         <ProgressRow key={item.id} item={item} cancel={() => current.abort(item.id)} />)}
     </div>}
     {modal === 'add' && <AddContactDialog onAdd={add} close={() => setModal(undefined)} />}
@@ -303,7 +305,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
         <span className="avatar" aria-hidden="true">{user.login[0].toUpperCase()}</span>
         <div><strong>@{user.login}</strong><p className="muted">{connection}</p></div>
       </div>
-      <button className="danger" disabled={busy} onClick={() => void action(async () => { await api('logout', {}); onLogout() })}>Выйти</button>
+      <button className="danger" disabled={busy} onClick={() => void action(async () => { await current?.logout(); onLogout() })}>Выйти</button>
     </SidebarDialog>}
     {target && <div className="overlay">
       <section className="card dialog" role="dialog" aria-modal="true" aria-label="Создание секретного чата">

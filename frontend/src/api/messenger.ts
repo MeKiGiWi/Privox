@@ -1,3 +1,4 @@
+import { liveQuery } from 'dexie'
 import { api, ApiError, type Chat, type User } from './http'
 import { base64, chunkBytes, unbase64, serverEvent, type Wire, type ServerWire, type IncomingFragment } from './wire'
 import { concat, decode, encode, hex, random } from '../crypto/bytes'
@@ -23,10 +24,10 @@ type Hooks = { refresh: () => void; change: () => void; error: (message: string)
 const stopped = () => new DOMException('Передача отменена', 'AbortError')
 
 export class Messenger {
-  readonly db: History
-  readonly status = new Map<string, Session>()
-  readonly progress = new Map<string, Progress>()
-  connected = false
+  private readonly db: History
+  private readonly status = new Map<string, Session>()
+  private readonly progress = new Map<string, Progress>()
+  private connected = false
   private ws?: WebSocket
   private socketAbort = new AbortController()
   private socketEpoch = ''
@@ -53,6 +54,34 @@ export class Messenger {
     try { this.paused = new Set(JSON.parse(sessionStorage.getItem(this.storageKey) ?? '[]')) }
     catch { this.paused = new Set() }
     void this.db.chunks.clear().catch(() => hooks.error('Не удалось очистить временные фрагменты')).finally(() => this.connect())
+  }
+
+  async loadWorkspace() {
+    const [contacts, chats] = await Promise.all([api<import('./http').Contact[]>('contacts'), api<Chat[]>('chats')])
+    this.setChats(chats)
+    return { contacts, chats }
+  }
+
+  contactAction(id: number, action: string) { return api('contacts', { id, action }) }
+  createSecretChat(id: number, options: Pick<Chat, 'algorithm' | 'mode' | 'padding'>) { return api<{ id: string }>('chats', { id, ...options }) }
+  direct(id: number) { return api<{ id: string }>('direct', { id }) }
+  closeChat(id: string) { return api('close', { id }) }
+  findUser(login: string) { return api<User>('users?login=' + encodeURIComponent(login)) }
+  logout() { return api('logout', {}) }
+
+  get snapshot() {
+    return {
+      connected: this.connected,
+      status: Object.fromEntries([...this.status].map(([id, session]) => [id, session.status])) as Record<string, ChatStatus>,
+      progress: [...this.progress.values()],
+    }
+  }
+
+  watchHistory(chat: string) { return liveQuery(() => this.db.list(chat)) }
+  watchLastMessages(chats: Chat[]) {
+    return liveQuery(async () => Object.fromEntries(await Promise.all(
+      chats.map(async chat => [chat.id, await this.db.last(chat.id)] as const),
+    )))
   }
 
   private get storageKey() { return 'coursework-paused-' + this.user.id }
