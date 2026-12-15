@@ -34,7 +34,6 @@ type peer struct {
 	id       int
 	token    string
 	ws       *websocket.Conn
-	queue    string
 	pending  map[string]delivery
 	returned <-chan amqp.Return
 	offline  *amqp.Channel

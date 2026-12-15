@@ -51,7 +51,7 @@ export function App() {
 
 const initialOptions: Options = { algorithm: 'Camellia', mode: 'CTR', padding: 'PKCS7' }
 const connectionLabels: Record<ChatStatus, string> = {
-  left: 'Доставка приостановлена', waiting: 'Собеседник офлайн', exchange: 'Защищаем соединение…', ready: 'На связи',
+  left: 'Доставка приостановлена', waiting: 'Доставка через RabbitMQ', exchange: 'Доставка через RabbitMQ', ready: 'Доставка через RabbitMQ',
 }
 
 function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
