@@ -50,8 +50,8 @@ export function App() {
 }
 
 const initialOptions: Options = { algorithm: 'Camellia', mode: 'CTR', padding: 'PKCS7' }
-const connectionLabels: Record<ChatStatus, string> = {
-  left: 'Доставка приостановлена', waiting: 'Доставка через RabbitMQ', exchange: 'Доставка через RabbitMQ', ready: 'Доставка через RabbitMQ',
+const presenceLabels: Record<ChatStatus, 'онлайн' | 'оффлайн'> = {
+  left: 'оффлайн', waiting: 'оффлайн', exchange: 'онлайн', ready: 'онлайн',
 }
 
 function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
@@ -246,7 +246,7 @@ function Workspace({ user, onLogout }: { user: User; onLogout: () => void }) {
           <div className="chat-identity">
             <button className="back" aria-label="Назад к чатам" onClick={() => { setSelected(''); setView('chats') }}>‹</button>
             <span className="avatar" aria-hidden="true">{active.peer[0].toUpperCase()}</span>
-            <div><h2>{active.peer}</h2><p role="status">{snapshot!.connected ? connectionLabels[status] : 'Нет соединения'}</p></div>
+            <div><h2>{active.peer}</h2><p role="status">{snapshot!.connected ? presenceLabels[status] : 'оффлайн'}</p></div>
           </div>
           <details className="chat-menu">
             <summary aria-label="Действия чата">⋯</summary>

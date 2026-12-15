@@ -65,7 +65,7 @@ async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page,
     throw err
   }
 }
-const ready = (page: Page) => expect(page.getByText('Доставка через RabbitMQ')).toBeVisible()
+const ready = (page: Page) => expect(page.getByText('онлайн')).toBeVisible()
 const history = (page: Page) => page.getByLabel('История сообщений')
 async function sendText(page: Page, text: string) {
   await page.getByRole('textbox', { name: 'Сообщение' }).fill(text)
@@ -184,14 +184,14 @@ for (const algorithm of ['Camellia', 'MacGuffin']) {
       await alice.locator('summary').click()
       await alice.getByRole('button', { name: 'Отключиться', exact: true }).click()
       await sendText(bob, 'Сообщение после повторного подключения')
-      await expect(bob.getByText('Доставка через RabbitMQ')).toBeVisible()
+      await expect(bob.getByText('оффлайн')).toBeVisible()
       await alice.getByRole('button', { name: 'Возобновить доставку' }).click()
       await Promise.all([ready(alice), ready(bob)])
       await expect(history(alice).getByText('Сообщение после повторного подключения')).toBeVisible()
       await bob.locator('summary').click()
       await bob.getByRole('button', { name: 'Отключить обоих' }).click()
-      await expect(alice.getByText('Доставка приостановлена')).toBeVisible()
-      await expect(bob.getByText('Доставка приостановлена')).toBeVisible()
+      await expect(alice.getByText('оффлайн')).toBeVisible()
+      await expect(bob.getByText('оффлайн')).toBeVisible()
       alice.once('dialog', dialog => void dialog.accept())
       await alice.getByRole('button', { name: 'Закрыть чат' }).click()
       await expect(bob.getByRole('button', { name: new RegExp(aName + '.*' + algorithm) })).toHaveCount(0)
@@ -339,7 +339,7 @@ test('socket loss invalidates in-flight data and stale epochs', async ({ browser
     await expect(bob.getByRole('progressbar', { name: 'Получение' })).toBeVisible()
     offline = true
     closeBobSocket!()
-    await expect(alice.getByText('Доставка через RabbitMQ')).toBeVisible()
+    await expect(alice.getByText('оффлайн')).toBeVisible()
     await expect(bob.getByRole('progressbar', { name: 'Получение' })).toHaveCount(0)
     gate = false
     offline = false
@@ -457,7 +457,7 @@ test('durable broker delivery works while sender stays logged out', async ({ bro
     await logout(bob)
     await expect(bob.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
     await bob.close()
-    await expect(alice.getByText('Доставка через RabbitMQ')).toBeVisible()
+    await expect(alice.getByText('оффлайн')).toBeVisible()
     const text = 'Сообщение из очереди брокера'
     const attachment = Buffer.concat([randomBytes(150000), Buffer.alloc(23)])
     await sendText(alice, text)

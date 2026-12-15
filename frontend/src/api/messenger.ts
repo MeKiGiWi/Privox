@@ -95,16 +95,23 @@ export class Messenger {
     if (message.sendError) return 'Не отправлено'
     if (!this.connected) return 'Нет связи с сервером'
     if (this.paused.has(chat.id)) return 'Доставка приостановлена'
-    if (!chat.offlinePublic) return 'Ждёт ключа собеседника'
-    if (this.offlineIssue) return this.offlineIssue
-    if (!this.offlineReady) return 'Настраиваем очередь доставки'
+    const status = this.status.get(chat.id)?.status
+    if (status === 'waiting' && !chat.offlinePublic) return 'Ждёт входа собеседника'
+    if (status === 'waiting' && this.offlineIssue) return this.offlineIssue
+    if (status === 'waiting' && !this.offlineReady) return 'Настраиваем офлайн-доставку'
+    if (status !== 'ready' && status !== 'waiting') return 'Ждёт обмена ключами'
     return 'Ожидает отправки'
   }
 
-  async retry(_chat: Chat, message: Message) {
+  async retry(chat: Chat, message: Message) {
     if (!this.connected) throw new Error('Нет связи с сервером')
-    await this.db.messages.update(message.id, { attemptedEpoch: undefined, sendError: undefined })
-    void this.flush()
+    const live = this.status.get(chat.id)
+    if (live?.status === 'ready' && live.epoch === message.attemptedEpoch) {
+      this.send({ type: 'rekey', chat: chat.id, epoch: live.epoch })
+    } else {
+      await this.db.messages.update(message.id, { attemptedEpoch: undefined, sendError: undefined })
+      void this.flush()
+    }
   }
 
   setChats(chats: Chat[]) {
@@ -386,14 +393,19 @@ export class Messenger {
     try {
       while (this.connected && !this.disposed) {
         const local = await this.db.messages.where('pending').equals(1).filter(message => {
+          const session = this.status.get(message.chat)
           const chat = this.chats.get(message.chat)
           if (!chat || this.paused.has(chat.id)) return false
-          return this.canDeliver(chat) && this.socketEpoch !== message.attemptedEpoch
+          if (session?.status === 'ready' && !session.abort.signal.aborted) return session.epoch !== message.attemptedEpoch
+          return this.canStoreOffline(chat) && this.socketEpoch !== message.attemptedEpoch
         }).sortBy('time').then(messages => messages[0])
         if (!local || this.disposed) break
+        const session = this.status.get(local.chat)
         const chat = this.chats.get(local.chat)
-        if (!chat || this.paused.has(chat.id) || !this.canDeliver(chat)) continue
-        try { await this.deliver(chat, local) }
+        if (!chat || this.paused.has(chat.id)) continue
+        const live = session?.status === 'ready' && !session.abort.signal.aborted ? session : undefined
+        if (!live && !this.canStoreOffline(chat)) continue
+        try { await this.deliver(chat, live, local) }
         catch (error) { if (!this.disposed) this.hooks.error((error as Error).message) }
       }
     } catch (error) { if (!this.disposed) this.hooks.error((error as Error).message) }
@@ -421,24 +433,24 @@ export class Messenger {
     })
   }
 
-  private canDeliver(chat: Chat) {
-    return this.offlineReady && !!chat.offlinePublic
+  private canStoreOffline(chat: Chat) {
+    return this.offlineReady && !!chat.offlinePublic && this.status.get(chat.id)?.status === 'waiting'
   }
 
-  private async deliver(chat: Chat, local: Message) {
+  private async deliver(chat: Chat, live: Session | undefined, local: Message) {
     const { id } = local
-    const session = new KeySession('ready', hex(random(24)), this.socketAbort)
-    const item: Transfer = { id, chat: chat.id, epoch: session.epoch, offline: true, abort: new AbortController() }
+    const session: Session = live ?? new KeySession('ready', hex(random(24)), this.socketAbort)
+    const item: Transfer = { id, chat: chat.id, epoch: session.epoch, offline: !live, abort: new AbortController() }
     const signal = item.abort.signal
     this.transfers.set(id, item)
     try {
       this.update(item, 'Шифрование', 0)
-      if (!await this.db.messages.update(id, { attemptedEpoch: this.socketEpoch, sendError: undefined })) return
+      if (!await this.db.messages.update(id, { attemptedEpoch: live ? session.epoch : this.socketEpoch, sendError: undefined })) return
       const bytes = local.fileBytes?.slice() ??
         (local.file ? new Uint8Array(await local.file.arrayBuffer()) : encode(local.text ?? ''))
       signal.throwIfAborted()
       const content: Content = { kind: local.kind, name: local.name, mime: local.mime, bytes }
-      const keys = await this.offlineKeys(chat, session.epoch, signal)
+      const keys = live?.keys ?? await this.offlineKeys(chat, session.epoch, signal)
       const packet = await runCrypto<Uint8Array<ArrayBuffer>>({
         type: 'encrypt', base: keys.send, binding: this.bind(chat, session, id, this.user.id), content,
       }, signal, value => this.update(item, 'Шифрование', value), [content.bytes.buffer])
@@ -452,7 +464,8 @@ export class Messenger {
         await this.wait(item, `publish:${index}`, 10000)
         this.update(item, 'Отправка', (index + 1) / count)
       }
-      await this.db.messages.update(id, { pending: undefined, attemptedEpoch: undefined, stored: true })
+      if (!item.offline) await this.wait(item, 'received', 90000)
+      await this.db.messages.update(id, { pending: undefined, attemptedEpoch: undefined, stored: item.offline ? true : undefined })
     } catch (error) {
       if (!signal.aborted) {
         await this.db.messages.update(id, { sendError: (error as Error).message })
