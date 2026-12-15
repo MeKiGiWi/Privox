@@ -356,6 +356,56 @@ test('socket loss invalidates in-flight data and stale epochs', async ({ browser
   } finally { await pair.close() }
 })
 
+test('an undeliverable chat does not block messages to another online chat', async ({ browser }) => {
+  const aliceContext = await browser.newContext()
+  const bobContext = await browser.newContext()
+  const carolContext = await browser.newContext()
+  const alice = await aliceContext.newPage()
+  const bob = await bobContext.newPage()
+  const carol = await carolContext.newPage()
+  const suffix = randomBytes(5).toString('hex')
+  const names = { bob: 'bob_' + suffix, carol: 'carol_' + suffix }
+
+  async function createChat(peer: Page, name: string) {
+    await openContacts(alice)
+    await alice.getByRole('button', { name: 'Добавить контакт' }).click()
+    const add = alice.getByRole('dialog', { name: 'Добавить контакт' })
+    await add.getByLabel('Логин пользователя').fill(name)
+    await add.getByRole('button', { name: 'Добавить', exact: true }).click()
+    await expect(add).toHaveCount(0)
+    await openContacts(peer)
+    await peer.getByRole('button', { name: 'Принять' }).click()
+    await alice.getByLabel('Действия контакта ' + name).click()
+    await alice.getByRole('button', { name: 'Новый секретный чат' }).click()
+    await alice.getByRole('button', { name: 'Создать чат' }).click()
+  }
+
+  try {
+    await Promise.all([account(alice, 'alice_' + suffix), account(bob, names.bob), account(carol, names.carol)])
+    await createChat(bob, names.bob)
+    await bob.close()
+    await expect(alice.getByText('оффлайн')).toBeVisible()
+    await sendText(alice, 'Ждёт обмена ключами')
+    await expect(history(alice).getByText('Ждёт обмена ключами')).toBeVisible()
+
+    await createChat(carol, names.carol)
+    await carol.getByRole('button', { name: 'Назад из контактов' }).click()
+    await carol.getByRole('button', { name: new RegExp('alice_' + suffix + '.*Camellia') }).click()
+    await Promise.all([ready(alice), ready(carol)])
+    await sendText(alice, 'Доставлено в другой чат')
+    await expect(history(carol).getByText('Доставлено в другой чат')).toBeVisible()
+    await expect(history(alice).getByText('Доставлено в другой чат')).toBeVisible()
+    await sendText(carol, 'Ответ из другого чата')
+    await expect(history(alice).getByText('Ответ из другого чата')).toBeVisible()
+
+    await alice.getByRole('button', { name: new RegExp(names.bob + '.*Camellia') }).click()
+    await expect(history(alice).getByText('Ждёт обмена ключами')).toBeVisible()
+    await expect(history(alice).getByText('Ожидает отправки')).toBeVisible()
+  } finally {
+    await Promise.all([aliceContext.close(), bobContext.close(), carolContext.close()])
+  }
+})
+
 test('a second account on the same browser gets its own history and pre-DH data is queued', async ({ browser }) => {
   let rejected: Promise<boolean> | undefined
   const attempted = randomBytes(16).toString('hex')

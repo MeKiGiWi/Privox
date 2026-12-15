@@ -245,9 +245,8 @@ export class Messenger {
     }
     if (m.type === 'public' && m.public) { void this.derive(chat, session, m.public); return }
     if (m.type === 'ready' && session.keys) {
-      session.status = 'ready'
-      void this.db.sessions.put({ id: chat.id + ':' + session.epoch, chat: chat.id, keys: session.keys })
-      this.hooks.change(); void this.flush(); return
+      void this.confirmSession(chat, session)
+      return
     }
     if (m.type === 'error' || m.type === 'published') {
       const suffix = `publish:${m.index}`
@@ -309,8 +308,23 @@ export class Messenger {
 
   private async derive(chat: Chat, session: Session, publicKey: string) {
     try {
-      await session.derive(chat, this.user.id, this.peer(chat), publicKey,
-        () => this.send({ type: 'ready', chat: chat.id, epoch: session.epoch }))
+      const keys = await session.derive(chat, this.user.id, this.peer(chat), publicKey)
+      if (!keys) return
+      await this.db.sessions.put({ id: chat.id + ':' + session.epoch, chat: chat.id, keys })
+      session.abort.signal.throwIfAborted()
+      this.send({ type: 'ready', chat: chat.id, epoch: session.epoch })
+    } catch (error) {
+      if (!session.abort.signal.aborted) this.handshakeError(chat.id, error)
+    }
+  }
+
+  private async confirmSession(chat: Chat, session: Session) {
+    try {
+      await this.db.confirmSession(chat.id, chat.id + ':' + session.epoch)
+      session.abort.signal.throwIfAborted()
+      session.status = 'ready'
+      this.hooks.change()
+      void this.flush()
     } catch (error) {
       if (!session.abort.signal.aborted) this.handshakeError(chat.id, error)
     }
@@ -382,9 +396,11 @@ export class Messenger {
     if (this.disposed || !this.connected) return
     if (this.pumping) { this.flushRequested = true; return }
     this.pumping = true
+    const skipped = new Set<string>()
     try {
       while (this.connected && !this.disposed) {
         const local = await this.db.messages.where('pending').equals(1).filter(message => {
+          if (skipped.has(message.id)) return false
           const session = this.status.get(message.chat)
           const chat = this.chats.get(message.chat)
           if (!chat || this.paused.has(chat.id)) return false
@@ -396,8 +412,8 @@ export class Messenger {
         const chat = this.chats.get(local.chat)
         if (!chat || this.paused.has(chat.id)) continue
         const live = session?.status === 'ready' && !session.abort.signal.aborted ? session : undefined
-        const stored = !live ? await this.db.sessions.where('chat').equals(chat.id).last() : undefined
-        if (!live && !stored) break
+        const stored = !live ? await this.db.latestSession(chat.id) : undefined
+        if (!live && !stored) { skipped.add(local.id); continue }
         try { await this.deliver(chat, live, local, stored) }
         catch (error) { if (!this.disposed) this.hooks.error((error as Error).message) }
       }

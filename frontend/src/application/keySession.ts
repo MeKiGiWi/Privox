@@ -17,7 +17,7 @@ export class KeySession {
     publish(key.publicKey)
   }
 
-  async derive(chat: Chat, own: number, other: number, publicKey: string, ready: () => void) {
+  async derive(chat: Chat, own: number, other: number, publicKey: string) {
     if (this.secret === undefined) return
     const secret = this.secret
     this.secret = undefined
@@ -25,6 +25,6 @@ export class KeySession {
       type: 'derive', secret, publicKey, chat: chat.id, epoch: this.epoch, own, other,
     }, this.abort.signal)
     this.abort.signal.throwIfAborted()
-    ready()
+    return this.keys
   }
 }
