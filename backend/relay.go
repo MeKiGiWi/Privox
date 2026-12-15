@@ -23,38 +23,36 @@ func newRelayState(db *sql.DB, broker *amqp.Connection, c *catalog.Catalog) *rel
 }
 
 type room struct {
-	chat     catalog.Chat
-	epoch    string
-	joined   map[int]bool
-	public   map[int]string
-	ready    map[int]bool
-	canceled map[string]bool
+	chat   catalog.Chat
+	epoch  string
+	joined map[int]bool
+	public map[int]string
+	ready  map[int]bool
 }
 type peer struct {
 	id       int
 	token    string
 	ws       *websocket.Conn
-	queue    string
 	pending  map[string]delivery
+	buffered map[string][]amqp.Delivery
 	returned <-chan amqp.Return
-	offline  *amqp.Channel
+	inbox    *amqp.Channel
 }
 type delivery struct {
 	m event
 	d amqp.Delivery
 }
 type event struct {
-	Type    string `json:"type"`
-	Chat    string `json:"chat,omitempty"`
-	Epoch   string `json:"epoch,omitempty"`
-	ID      string `json:"id,omitempty"`
-	Public  string `json:"public,omitempty"`
-	Index   int    `json:"index"`
-	Count   int    `json:"count,omitempty"`
-	Data    string `json:"data,omitempty"`
-	From    int    `json:"from,omitempty"`
-	Ack     string `json:"ack,omitempty"`
-	Offline bool   `json:"offline,omitempty"`
+	Type   string `json:"type"`
+	Chat   string `json:"chat,omitempty"`
+	Epoch  string `json:"epoch,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Public string `json:"public,omitempty"`
+	Index  int    `json:"index"`
+	Count  int    `json:"count,omitempty"`
+	Data   string `json:"data,omitempty"`
+	From   int    `json:"from,omitempty"`
+	Ack    string `json:"ack,omitempty"`
 }
 
 func (s *relayState) lookup(id int, chat string) (catalog.Chat, error) {
@@ -115,11 +113,9 @@ func (s *relayState) detach(p *peer) {
 	delete(s.peers, p.id)
 }
 func (s *relayState) reset(rm *room, departed ...int) {
-	s.discard(rm, "")
 	rm.epoch = catalog.Token()
 	rm.public = map[int]string{}
 	rm.ready = map[int]bool{}
-	rm.canceled = map[string]bool{}
 	for id := range rm.joined {
 		kind := "waiting"
 		if rm.joined[rm.chat.Other(id)] {
@@ -129,17 +125,5 @@ func (s *relayState) reset(rm *room, departed ...int) {
 	}
 	for _, id := range departed {
 		s.send(id, event{Type: "left", Chat: rm.chat.ID, Epoch: rm.epoch})
-	}
-}
-func (s *relayState) discard(rm *room, id string) {
-	for _, user := range []int{rm.chat.A, rm.chat.B} {
-		if p := s.peers[user]; p != nil {
-			for ack, d := range p.pending {
-				if d.m.Chat == rm.chat.ID && d.m.Epoch == rm.epoch && (id == "" || d.m.ID == id) {
-					_ = d.d.Ack(false)
-					delete(p.pending, ack)
-				}
-			}
-		}
 	}
 }

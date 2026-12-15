@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "tsp compile . && node generate.mjs",
+    "generate": "tsp compile . && openapi-typescript ../backend/internal/contract/openapi.yaml -o ../frontend/src/generated/http.ts && json2ts -i ../backend/internal/contract/WireSchema.json -o ../frontend/src/generated/wire.ts --no-additionalProperties && cp ../backend/internal/contract/WireSchema.json ../frontend/src/generated/WireSchema.json",
     "check": "npm run generate && git diff --exit-code -- ../frontend/src/generated ../backend/internal/contract"
   },
   "devDependencies": {

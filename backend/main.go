@@ -63,6 +63,14 @@ func sameOrigin(r *http.Request) bool {
 	return err == nil && origin.Host == r.Host && (origin.Scheme == "http" || origin.Scheme == "https")
 }
 func (s *server) auth(r *http.Request) (int, string) {
+	if authorization := r.Header.Get("Authorization"); strings.HasPrefix(authorization, "Bearer ") {
+		return s.catalog.Authenticate(strings.TrimPrefix(authorization, "Bearer "))
+	}
+	if r.URL.Path == "/ws" {
+		if token := r.URL.Query().Get("session"); token != "" {
+			return s.catalog.Authenticate(token)
+		}
+	}
 	c, err := r.Cookie("session")
 	if err != nil {
 		return 0, ""
@@ -123,7 +131,7 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: value, Path: "/", Expires: expiry, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureCookie()})
-		jsonOut(w, true)
+		jsonOut(w, map[string]string{"token": value})
 		return
 	}
 	id, key := s.auth(r)
@@ -213,22 +221,6 @@ func (s *server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.relay.close(c)
-		jsonOut(w, true)
-	case "POST /api/offline-key":
-		var v struct{ Public string }
-		if !read(w, r, &v) {
-			return
-		}
-		if !validHex(v.Public, 256) {
-			bad(w, 400, "Неверный открытый ключ")
-			return
-		}
-		ids, err := s.catalog.RegisterOffline(id, v.Public)
-		if err != nil {
-			failure(w, err)
-			return
-		}
-		s.relay.notify(ids...)
 		jsonOut(w, true)
 	default:
 		bad(w, 404, "Не найдено")

@@ -115,19 +115,10 @@ paths:
         '200':
           description: The request has succeeded.
           content:
-            text/plain:
-              schema:
-                anyOf:
-                  - type: boolean
-                    enum:
-                      - true
-                  - $ref: '#/components/schemas/Error'
             application/json:
               schema:
                 anyOf:
-                  - type: boolean
-                    enum:
-                      - true
+                  - $ref: '#/components/schemas/Session'
                   - $ref: '#/components/schemas/Error'
       requestBody:
         required: true
@@ -170,34 +161,6 @@ paths:
                 anyOf:
                   - $ref: '#/components/schemas/User'
                   - $ref: '#/components/schemas/Error'
-  /api/offline-key:
-    post:
-      operationId: Api_offlineKey
-      parameters: []
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            text/plain:
-              schema:
-                anyOf:
-                  - type: boolean
-                    enum:
-                      - true
-                  - $ref: '#/components/schemas/Error'
-            application/json:
-              schema:
-                anyOf:
-                  - type: boolean
-                    enum:
-                      - true
-                  - $ref: '#/components/schemas/Error'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OfflineKey'
   /api/register:
     post:
       operationId: Api_register
@@ -277,8 +240,6 @@ components:
           $ref: '#/components/schemas/Mode'
         padding:
           $ref: '#/components/schemas/Padding'
-        offlinePublic:
-          type: string
     ChatCreated:
       type: object
       required:
@@ -376,13 +337,6 @@ components:
         - OFB
         - CTR
         - RandomDelta
-    OfflineKey:
-      type: object
-      required:
-        - public
-      properties:
-        public:
-          type: string
     Padding:
       type: string
       enum:
@@ -406,6 +360,13 @@ components:
           $ref: '#/components/schemas/Mode'
         padding:
           $ref: '#/components/schemas/Padding'
+    Session:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
     TransferID:
       type: string
     User:
@@ -442,8 +403,6 @@ components:
           type: string
           enum:
             - cancel
-        offline:
-          type: boolean
       allOf:
         - $ref: '#/components/schemas/Wire.Route'
     Wire.ChatState:
@@ -473,9 +432,8 @@ components:
         - $ref: '#/components/schemas/Wire.Ready'
         - $ref: '#/components/schemas/Wire.Fragment'
         - $ref: '#/components/schemas/Wire.Cancel'
-        - $ref: '#/components/schemas/Wire.Received'
         - $ref: '#/components/schemas/Wire.Ack'
-        - $ref: '#/components/schemas/Wire.OfflineListen'
+        - $ref: '#/components/schemas/Wire.Listen'
     Wire.Connected:
       type: object
       required:
@@ -485,6 +443,15 @@ components:
           type: string
           enum:
             - connected
+    Wire.DeliveriesReady:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - deliveries-ready
     Wire.ErrorEvent:
       type: object
       required:
@@ -503,8 +470,6 @@ components:
         index:
           type: integer
           format: int32
-        offline:
-          type: boolean
     Wire.Fragment:
       type: object
       required:
@@ -525,8 +490,6 @@ components:
           format: int32
         data:
           type: string
-        offline:
-          type: boolean
       allOf:
         - $ref: '#/components/schemas/Wire.Route'
     Wire.IncomingFragment:
@@ -555,10 +518,6 @@ components:
           $ref: '#/components/schemas/UserID'
         ack:
           type: string
-        offline:
-          type: boolean
-        public:
-          type: string
       allOf:
         - $ref: '#/components/schemas/Wire.Route'
     Wire.Join:
@@ -586,19 +545,7 @@ components:
             - leave-both
         chat:
           $ref: '#/components/schemas/ChatID'
-    Wire.OfflineListen:
-      type: object
-      required:
-        - type
-        - public
-      properties:
-        type:
-          type: string
-          enum:
-            - offline-listen
-        public:
-          type: string
-    Wire.OfflineReady:
+    Wire.Listen:
       type: object
       required:
         - type
@@ -606,7 +553,7 @@ components:
         type:
           type: string
           enum:
-            - offline-ready
+            - listen
     Wire.PeerPublicKey:
       type: object
       required:
@@ -661,17 +608,6 @@ components:
           $ref: '#/components/schemas/ChatID'
         epoch:
           $ref: '#/components/schemas/Epoch'
-    Wire.Received:
-      type: object
-      required:
-        - type
-      properties:
-        type:
-          type: string
-          enum:
-            - received
-      allOf:
-        - $ref: '#/components/schemas/Wire.Route'
     Wire.Refresh:
       type: object
       required:
@@ -713,7 +649,7 @@ components:
       anyOf:
         - $ref: '#/components/schemas/Wire.Connected'
         - $ref: '#/components/schemas/Wire.Refresh'
-        - $ref: '#/components/schemas/Wire.OfflineReady'
+        - $ref: '#/components/schemas/Wire.DeliveriesReady'
         - $ref: '#/components/schemas/Wire.ChatState'
         - $ref: '#/components/schemas/Wire.PeerPublicKey'
         - $ref: '#/components/schemas/Wire.IncomingFragment'
@@ -728,18 +664,18 @@ components:
           type: string
           enum:
             - published
-            - received
-            - error
             - cancel
         index:
           type: integer
           format: int32
         from:
           $ref: '#/components/schemas/UserID'
-        offline:
-          type: boolean
       allOf:
         - $ref: '#/components/schemas/Wire.Route'
+    WireSchema:
+      anyOf:
+        - $ref: '#/components/schemas/Wire.ClientEvent'
+        - $ref: '#/components/schemas/Wire.ServerEvent'
 servers:
   - url: http://localhost:5173
     description: Local

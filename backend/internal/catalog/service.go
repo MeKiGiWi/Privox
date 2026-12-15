@@ -18,10 +18,8 @@ type Repository interface {
 	Lookup(id int, chatID string) (Chat, error)
 	CreateChat(id, other int, algorithm, mode, padding string) (string, error)
 	Close(id int, chatID string) (Chat, error)
-	RegisterOffline(id int, public string) ([]int, error)
-	OfflinePublic(id int) (string, error)
-	CancelOffline(chat, epoch, id string, expires int64) error
-	OfflineCanceled(chat, epoch, id string) bool
+	CancelDelivery(chat, epoch, id string, expires int64) error
+	DeliveryCanceled(chat, epoch, id string) bool
 }
 
 type Catalog struct{ repository Repository }
@@ -71,13 +69,9 @@ func (c *Catalog) CreateChat(id, other int, algorithm, mode, padding string) (st
 	return c.repository.CreateChat(id, other, algorithm, mode, padding)
 }
 func (c *Catalog) Close(id int, chatID string) (Chat, error) { return c.repository.Close(id, chatID) }
-func (c *Catalog) RegisterOffline(id int, public string) ([]int, error) {
-	return c.repository.RegisterOffline(id, public)
+func (c *Catalog) CancelDelivery(chat, epoch, id string, expires int64) error {
+	return c.repository.CancelDelivery(chat, epoch, id, expires)
 }
-func (c *Catalog) OfflinePublic(id int) (string, error) { return c.repository.OfflinePublic(id) }
-func (c *Catalog) CancelOffline(chat, epoch, id string, expires int64) error {
-	return c.repository.CancelOffline(chat, epoch, id, expires)
-}
-func (c *Catalog) OfflineCanceled(chat, epoch, id string) bool {
-	return c.repository.OfflineCanceled(chat, epoch, id)
+func (c *Catalog) DeliveryCanceled(chat, epoch, id string) bool {
+	return c.repository.DeliveryCanceled(chat, epoch, id)
 }

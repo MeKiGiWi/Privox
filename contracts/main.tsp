@@ -40,17 +40,16 @@ model Chat {
   algorithm: Algorithm;
   mode: Mode;
   padding: Padding;
-  offlinePublic?: string;
 }
 model ChatCreated { id: ChatID }
+model Session { token: string }
 model ContactAction { id: UserID; action: "request" | "accept" | "reject" | "remove" | "withdraw" }
 model SecretChat { id: UserID; algorithm: Algorithm; mode: Mode; padding: Padding }
 model CloseChat { id: ChatID }
-model OfflineKey { public: string }
 
 @route("/api") interface Api {
   @post @route("/register") register(@body body: Credentials): true | Error;
-  @post @route("/login") login(@body body: Credentials): true | Error;
+  @post @route("/login") login(@body body: Credentials): Session | Error;
   @post @route("/logout") logout(): true | Error;
   @get @route("/me") me(): User | Error;
   @get @route("/users") findUser(@query login: string): User | Error;
@@ -59,10 +58,8 @@ model OfflineKey { public: string }
   @get @route("/chats") chats(): Chat[] | Error;
   @post @route("/chats") createChat(@body body: SecretChat): ChatCreated | Error;
   @post @route("/close") close(@body body: CloseChat): true | Error;
-  @post @route("/offline-key") offlineKey(@body body: OfflineKey): true | Error;
 }
 
-@jsonSchema
 namespace Wire {
   model Route { chat: ChatID; epoch: Epoch; id: TransferID }
   model Join { type: "join"; chat: ChatID }
@@ -70,20 +67,22 @@ namespace Wire {
   model Rekey { type: "rekey"; chat: ChatID; epoch: Epoch }
   model PublicKey { type: "public"; chat: ChatID; epoch: Epoch; public: string }
   model Ready { type: "ready"; chat: ChatID; epoch: Epoch }
-  model Fragment extends Route { type: "fragment"; index: int32; count: int32; data: string; offline?: boolean }
-  model Cancel extends Route { type: "cancel"; offline?: boolean }
-  model Received extends Route { type: "received" }
+  model Fragment extends Route { type: "fragment"; index: int32; count: int32; data: string }
+  model Cancel extends Route { type: "cancel" }
   model Ack { type: "ack"; ack: string }
-  model OfflineListen { type: "offline-listen"; public: string }
-  union ClientEvent { join: Join, leave: Leave, rekey: Rekey, publicKey: PublicKey, ready: Ready, fragment: Fragment, cancel: Cancel, received: Received, ack: Ack, offlineListen: OfflineListen }
+  model Listen { type: "listen" }
+  union ClientEvent { join: Join, leave: Leave, rekey: Rekey, publicKey: PublicKey, ready: Ready, fragment: Fragment, cancel: Cancel, ack: Ack, listen: Listen }
 
   model Connected { type: "connected" }
   model Refresh { type: "refresh" }
-  model OfflineReady { type: "offline-ready" }
+  model DeliveriesReady { type: "deliveries-ready" }
   model ChatState { type: "left" | "waiting" | "exchange" | "ready"; chat: ChatID; epoch: Epoch }
   model PeerPublicKey { type: "public"; chat: ChatID; epoch: Epoch; public: string; from: UserID }
-  model IncomingFragment extends Route { type: "fragment"; index: int32; count: int32; data: string; from: UserID; ack: string; offline?: boolean; public?: string }
-  model TransferEvent extends Route { type: "published" | "received" | "error" | "cancel"; index?: int32; from?: UserID; offline?: boolean }
-  model ErrorEvent { type: "error"; chat?: ChatID; epoch?: Epoch; id?: TransferID; index?: int32; offline?: boolean }
-  union ServerEvent { connected: Connected, refresh: Refresh, offlineReady: OfflineReady, state: ChatState, publicKey: PeerPublicKey, fragment: IncomingFragment, transfer: TransferEvent, error: ErrorEvent }
+  model IncomingFragment extends Route { type: "fragment"; index: int32; count: int32; data: string; from: UserID; ack: string }
+  model TransferEvent extends Route { type: "published" | "cancel"; index?: int32; from?: UserID }
+  model ErrorEvent { type: "error"; chat?: ChatID; epoch?: Epoch; id?: TransferID; index?: int32 }
+  union ServerEvent { connected: Connected, refresh: Refresh, deliveriesReady: DeliveriesReady, state: ChatState, publicKey: PeerPublicKey, fragment: IncomingFragment, transfer: TransferEvent, error: ErrorEvent }
 }
+
+@jsonSchema
+union WireSchema { Wire.ClientEvent, Wire.ServerEvent }

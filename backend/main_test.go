@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"golang.org/x/crypto/bcrypt"
@@ -96,8 +95,6 @@ func TestServerAccess(t *testing.T) {
 	if _, err := s.relay.lookup(3, info.ID); err != sql.ErrNoRows {
 		t.Fatalf("unauthorized chat access: %v", err)
 	}
-	request("POST", "/api/offline-key", map[string]string{"public": strings.Repeat("1", 512)}, a, 200)
-	request("POST", "/api/offline-key", map[string]string{"public": strings.Repeat("2", 512)}, a, 200)
 	payload := map[string]string{"id": info.ID}
 	request("POST", "/api/close", payload, outsider, 404)
 	w = request("GET", "/api/chats", nil, outsider, 200)

@@ -100,22 +100,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/offline-key": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["Api_offlineKey"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/register": {
         parameters: {
             query?: never;
@@ -162,7 +146,6 @@ export interface components {
             algorithm: components["schemas"]["Algorithm"];
             mode: components["schemas"]["Mode"];
             padding: components["schemas"]["Padding"];
-            offlinePublic?: string;
         };
         ChatCreated: {
             id: components["schemas"]["ChatID"];
@@ -196,9 +179,6 @@ export interface components {
         ErrorCode: "invalid_input" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "unavailable" | "internal";
         /** @enum {string} */
         Mode: "ECB" | "CBC" | "PCBC" | "CFB" | "OFB" | "CTR" | "RandomDelta";
-        OfflineKey: {
-            public: string;
-        };
         /** @enum {string} */
         Padding: "Zeros" | "ANSI-X923" | "PKCS7" | "ISO10126";
         SecretChat: {
@@ -206,6 +186,9 @@ export interface components {
             algorithm: components["schemas"]["Algorithm"];
             mode: components["schemas"]["Mode"];
             padding: components["schemas"]["Padding"];
+        };
+        Session: {
+            token: string;
         };
         TransferID: string;
         User: {
@@ -222,7 +205,6 @@ export interface components {
         "Wire.Cancel": {
             /** @enum {string} */
             type: "cancel";
-            offline?: boolean;
         } & components["schemas"]["Wire.Route"];
         "Wire.ChatState": {
             /** @enum {string} */
@@ -230,10 +212,14 @@ export interface components {
             chat: components["schemas"]["ChatID"];
             epoch: components["schemas"]["Epoch"];
         };
-        "Wire.ClientEvent": components["schemas"]["Wire.Join"] | components["schemas"]["Wire.Leave"] | components["schemas"]["Wire.Rekey"] | components["schemas"]["Wire.PublicKey"] | components["schemas"]["Wire.Ready"] | components["schemas"]["Wire.Fragment"] | components["schemas"]["Wire.Cancel"] | components["schemas"]["Wire.Received"] | components["schemas"]["Wire.Ack"] | components["schemas"]["Wire.OfflineListen"];
+        "Wire.ClientEvent": components["schemas"]["Wire.Join"] | components["schemas"]["Wire.Leave"] | components["schemas"]["Wire.Rekey"] | components["schemas"]["Wire.PublicKey"] | components["schemas"]["Wire.Ready"] | components["schemas"]["Wire.Fragment"] | components["schemas"]["Wire.Cancel"] | components["schemas"]["Wire.Ack"] | components["schemas"]["Wire.Listen"];
         "Wire.Connected": {
             /** @enum {string} */
             type: "connected";
+        };
+        "Wire.DeliveriesReady": {
+            /** @enum {string} */
+            type: "deliveries-ready";
         };
         "Wire.ErrorEvent": {
             /** @enum {string} */
@@ -243,7 +229,6 @@ export interface components {
             id?: components["schemas"]["TransferID"];
             /** Format: int32 */
             index?: number;
-            offline?: boolean;
         };
         "Wire.Fragment": {
             /** @enum {string} */
@@ -253,7 +238,6 @@ export interface components {
             /** Format: int32 */
             count: number;
             data: string;
-            offline?: boolean;
         } & components["schemas"]["Wire.Route"];
         "Wire.IncomingFragment": {
             /** @enum {string} */
@@ -265,8 +249,6 @@ export interface components {
             data: string;
             from: components["schemas"]["UserID"];
             ack: string;
-            offline?: boolean;
-            public?: string;
         } & components["schemas"]["Wire.Route"];
         "Wire.Join": {
             /** @enum {string} */
@@ -278,14 +260,9 @@ export interface components {
             type: "leave" | "leave-both";
             chat: components["schemas"]["ChatID"];
         };
-        "Wire.OfflineListen": {
+        "Wire.Listen": {
             /** @enum {string} */
-            type: "offline-listen";
-            public: string;
-        };
-        "Wire.OfflineReady": {
-            /** @enum {string} */
-            type: "offline-ready";
+            type: "listen";
         };
         "Wire.PeerPublicKey": {
             /** @enum {string} */
@@ -308,10 +285,6 @@ export interface components {
             chat: components["schemas"]["ChatID"];
             epoch: components["schemas"]["Epoch"];
         };
-        "Wire.Received": {
-            /** @enum {string} */
-            type: "received";
-        } & components["schemas"]["Wire.Route"];
         "Wire.Refresh": {
             /** @enum {string} */
             type: "refresh";
@@ -327,15 +300,15 @@ export interface components {
             epoch: components["schemas"]["Epoch"];
             id: components["schemas"]["TransferID"];
         };
-        "Wire.ServerEvent": components["schemas"]["Wire.Connected"] | components["schemas"]["Wire.Refresh"] | components["schemas"]["Wire.OfflineReady"] | components["schemas"]["Wire.ChatState"] | components["schemas"]["Wire.PeerPublicKey"] | components["schemas"]["Wire.IncomingFragment"] | components["schemas"]["Wire.TransferEvent"] | components["schemas"]["Wire.ErrorEvent"];
+        "Wire.ServerEvent": components["schemas"]["Wire.Connected"] | components["schemas"]["Wire.Refresh"] | components["schemas"]["Wire.DeliveriesReady"] | components["schemas"]["Wire.ChatState"] | components["schemas"]["Wire.PeerPublicKey"] | components["schemas"]["Wire.IncomingFragment"] | components["schemas"]["Wire.TransferEvent"] | components["schemas"]["Wire.ErrorEvent"];
         "Wire.TransferEvent": {
             /** @enum {string} */
-            type: "published" | "received" | "error" | "cancel";
+            type: "published" | "cancel";
             /** Format: int32 */
             index?: number;
             from?: components["schemas"]["UserID"];
-            offline?: boolean;
         } & components["schemas"]["Wire.Route"];
+        WireSchema: components["schemas"]["Wire.ClientEvent"] | components["schemas"]["Wire.ServerEvent"];
     };
     responses: never;
     parameters: never;
@@ -478,8 +451,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/plain": true | components["schemas"]["Error"];
-                    "application/json": true | components["schemas"]["Error"];
+                    "application/json": components["schemas"]["Session"] | components["schemas"]["Error"];
                 };
             };
         };
@@ -521,31 +493,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["User"] | components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    Api_offlineKey: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["OfflineKey"];
-            };
-        };
-        responses: {
-            /** @description The request has succeeded. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/plain": true | components["schemas"]["Error"];
-                    "application/json": true | components["schemas"]["Error"];
                 };
             };
         };

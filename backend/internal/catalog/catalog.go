@@ -18,8 +18,9 @@ CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, login TEXT UNIQUE NOT N
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS contacts(sender INTEGER, recipient INTEGER, accepted INTEGER DEFAULT 0, PRIMARY KEY(sender,recipient));
 CREATE UNIQUE INDEX IF NOT EXISTS contact_pair ON contacts(min(sender,recipient),max(sender,recipient));
-CREATE TABLE IF NOT EXISTS offline_keys(user INTEGER PRIMARY KEY, public TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS offline_cancel(chat TEXT, epoch TEXT, id TEXT, expires INTEGER, PRIMARY KEY(chat,epoch,id));
+DROP TABLE IF EXISTS offline_keys;
+DROP TABLE IF EXISTS offline_cancel;
+CREATE TABLE IF NOT EXISTS delivery_cancel(chat TEXT, epoch TEXT, id TEXT, expires INTEGER, PRIMARY KEY(chat,epoch,id));
 CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,a INTEGER,b INTEGER,algorithm TEXT,mode TEXT,padding TEXT,closed INTEGER DEFAULT 0);
 `
 
@@ -41,14 +42,13 @@ type Contact struct {
 	Status string `json:"status"`
 }
 type Chat struct {
-	ID            string `json:"id"`
-	A             int    `json:"a"`
-	B             int    `json:"b"`
-	Peer          string `json:"peer"`
-	Algorithm     string `json:"algorithm"`
-	Mode          string `json:"mode"`
-	Padding       string `json:"padding"`
-	OfflinePublic string `json:"offlinePublic,omitempty"`
+	ID        string `json:"id"`
+	A         int    `json:"a"`
+	B         int    `json:"b"`
+	Peer      string `json:"peer"`
+	Algorithm string `json:"algorithm"`
+	Mode      string `json:"mode"`
+	Padding   string `json:"padding"`
 }
 
 func (c Chat) Other(id int) int {
@@ -169,7 +169,7 @@ func (c *SQLiteRepository) ContactAction(id, other int, action string) (int, err
 	return other, nil
 }
 func (c *SQLiteRepository) Chats(id int) ([]Chat, error) {
-	rows, err := c.db.Query(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END),coalesce((SELECT public FROM offline_keys WHERE user=CASE WHEN a=?1 THEN b ELSE a END),'') FROM chats WHERE closed=0 AND ? IN(a,b) ORDER BY rowid DESC`, id, id)
+	rows, err := c.db.Query(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END) FROM chats WHERE closed=0 AND ? IN(a,b) ORDER BY rowid DESC`, id, id)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func (c *SQLiteRepository) Chats(id int) ([]Chat, error) {
 	list := []Chat{}
 	for rows.Next() {
 		var v Chat
-		if err = rows.Scan(&v.ID, &v.A, &v.B, &v.Algorithm, &v.Mode, &v.Padding, &v.Peer, &v.OfflinePublic); err != nil {
+		if err = rows.Scan(&v.ID, &v.A, &v.B, &v.Algorithm, &v.Mode, &v.Padding, &v.Peer); err != nil {
 			return nil, err
 		}
 		list = append(list, v)
@@ -186,7 +186,7 @@ func (c *SQLiteRepository) Chats(id int) ([]Chat, error) {
 }
 func (c *SQLiteRepository) Lookup(id int, chatID string) (Chat, error) {
 	var v Chat
-	err := c.db.QueryRow(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END),coalesce((SELECT public FROM offline_keys WHERE user=CASE WHEN a=?1 THEN b ELSE a END),'') FROM chats WHERE id=? AND closed=0 AND ? IN (a,b)`, id, chatID, id).Scan(&v.ID, &v.A, &v.B, &v.Algorithm, &v.Mode, &v.Padding, &v.Peer, &v.OfflinePublic)
+	err := c.db.QueryRow(`SELECT id,a,b,algorithm,mode,padding,(SELECT login FROM users WHERE id=CASE WHEN a=?1 THEN b ELSE a END) FROM chats WHERE id=? AND closed=0 AND ? IN (a,b)`, id, chatID, id).Scan(&v.ID, &v.A, &v.B, &v.Algorithm, &v.Mode, &v.Padding, &v.Peer)
 	return v, err
 }
 func among(v, list string) bool {
@@ -209,38 +209,14 @@ func (c *SQLiteRepository) Close(id int, chatID string) (Chat, error) {
 	}
 	return v, nil
 }
-func (c *SQLiteRepository) RegisterOffline(id int, public string) ([]int, error) {
-	_, err := c.db.Exec("INSERT INTO offline_keys VALUES(?,?) ON CONFLICT(user) DO UPDATE SET public=excluded.public", id, public)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := c.db.Query("SELECT DISTINCT CASE WHEN a=?1 THEN b ELSE a END FROM chats WHERE ?1 IN(a,b) AND closed=0", id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	ids := []int{}
-	for rows.Next() {
-		var other int
-		if rows.Scan(&other) == nil {
-			ids = append(ids, other)
-		}
-	}
-	return ids, rows.Err()
-}
-func (c *SQLiteRepository) OfflinePublic(id int) (string, error) {
-	var key string
-	err := c.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", id).Scan(&key)
-	return key, err
-}
-func (c *SQLiteRepository) CancelOffline(chat, epoch, id string, expires int64) error {
-	_, _ = c.db.Exec("DELETE FROM offline_cancel WHERE expires<?", time.Now().Unix())
-	_, err := c.db.Exec("INSERT OR IGNORE INTO offline_cancel VALUES(?,?,?,?)", chat, epoch, id, expires)
+func (c *SQLiteRepository) CancelDelivery(chat, epoch, id string, expires int64) error {
+	_, _ = c.db.Exec("DELETE FROM delivery_cancel WHERE expires<?", time.Now().Unix())
+	_, err := c.db.Exec("INSERT OR IGNORE INTO delivery_cancel VALUES(?,?,?,?)", chat, epoch, id, expires)
 	return err
 }
-func (c *SQLiteRepository) OfflineCanceled(chat, epoch, id string) bool {
+func (c *SQLiteRepository) DeliveryCanceled(chat, epoch, id string) bool {
 	var marked int
-	return c.db.QueryRow("SELECT 1 FROM offline_cancel WHERE chat=? AND epoch=? AND id=?", chat, epoch, id).Scan(&marked) == nil
+	return c.db.QueryRow("SELECT 1 FROM delivery_cancel WHERE chat=? AND epoch=? AND id=?", chat, epoch, id).Scan(&marked) == nil
 }
 func LoginValid(v string) bool {
 	if len(v) < 3 || len(v) > 32 {

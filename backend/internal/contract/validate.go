@@ -9,8 +9,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-//go:embed ClientEvent.json
-var clientEventJSON []byte
+//go:embed WireSchema.json
+var wireSchemaJSON []byte
 
 var clientEvent struct {
 	once   sync.Once
@@ -20,17 +20,17 @@ var clientEvent struct {
 
 func ValidateClientEvent(data []byte) error {
 	clientEvent.once.Do(func() {
-		schema, err := jsonschema.UnmarshalJSON(bytes.NewReader(clientEventJSON))
+		schema, err := jsonschema.UnmarshalJSON(bytes.NewReader(wireSchemaJSON))
 		if err != nil {
 			clientEvent.err = err
 			return
 		}
 		compiler := jsonschema.NewCompiler()
-		if err = compiler.AddResource("ClientEvent.json", schema); err != nil {
+		if err = compiler.AddResource("WireSchema.json", schema); err != nil {
 			clientEvent.err = err
 			return
 		}
-		clientEvent.schema, clientEvent.err = compiler.Compile("ClientEvent.json")
+		clientEvent.schema, clientEvent.err = compiler.Compile("WireSchema.json#/$defs/ClientEvent")
 	})
 	if clientEvent.err != nil {
 		return clientEvent.err

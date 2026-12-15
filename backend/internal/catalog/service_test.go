@@ -44,24 +44,10 @@ func TestCatalogAccountContactAndChatLifecycle(t *testing.T) {
 	if err != nil || chat.Algorithm != "MacGuffin" || chat.Peer != "bob" {
 		t.Fatalf("chat %+v: %v", chat, err)
 	}
-	if _, err = catalog.RegisterOffline(2, "public"); err != nil {
+	if err = catalog.CancelDelivery(chatID, "epoch", "transfer", 1); err != nil {
 		t.Fatal(err)
 	}
-	chat, _ = catalog.Lookup(alice, chatID)
-	if chat.OfflinePublic != "public" {
-		t.Fatalf("offline key %q", chat.OfflinePublic)
-	}
-	if _, err = catalog.RegisterOffline(2, "rotated"); err != nil {
-		t.Fatal(err)
-	}
-	chat, _ = catalog.Lookup(alice, chatID)
-	if chat.OfflinePublic != "rotated" {
-		t.Fatalf("rotated offline key %q", chat.OfflinePublic)
-	}
-	if err = catalog.CancelOffline(chatID, "epoch", "transfer", 1); err != nil {
-		t.Fatal(err)
-	}
-	if !catalog.OfflineCanceled(chatID, "epoch", "transfer") {
+	if !catalog.DeliveryCanceled(chatID, "epoch", "transfer") {
 		t.Fatal("cancellation missing")
 	}
 	if err = catalog.Logout(key); err != nil {

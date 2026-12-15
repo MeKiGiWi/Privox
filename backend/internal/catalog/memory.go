@@ -30,13 +30,12 @@ type MemoryRepository struct {
 	sessions  map[string]memorySession
 	contacts  map[[2]int]memoryContact
 	chats     map[string]Chat
-	offline   map[int]string
 	cancelled map[memoryCancel]bool
 	nextUser  int
 }
 
 func NewMemoryRepository() *MemoryRepository {
-	return &MemoryRepository{users: map[int]memoryUser{}, sessions: map[string]memorySession{}, contacts: map[[2]int]memoryContact{}, chats: map[string]Chat{}, offline: map[int]string{}, cancelled: map[memoryCancel]bool{}, nextUser: 1}
+	return &MemoryRepository{users: map[int]memoryUser{}, sessions: map[string]memorySession{}, contacts: map[[2]int]memoryContact{}, chats: map[string]Chat{}, cancelled: map[memoryCancel]bool{}, nextUser: 1}
 }
 func pair(a, b int) [2]int {
 	if a > b {
@@ -186,7 +185,6 @@ func (m *MemoryRepository) Chats(id int) ([]Chat, error) {
 	for _, c := range m.chats {
 		if c.A == id || c.B == id {
 			c.Peer = m.users[c.Other(id)].login
-			c.OfflinePublic = m.offline[c.Other(id)]
 			list = append(list, c)
 		}
 	}
@@ -201,7 +199,6 @@ func (m *MemoryRepository) Lookup(id int, chatID string) (Chat, error) {
 		return Chat{}, ErrNotFound
 	}
 	c.Peer = m.users[c.Other(id)].login
-	c.OfflinePublic = m.offline[c.Other(id)]
 	return c, nil
 }
 func (m *MemoryRepository) CreateChat(id, other int, algorithm, mode, padding string) (string, error) {
@@ -225,36 +222,13 @@ func (m *MemoryRepository) Close(id int, chatID string) (Chat, error) {
 	delete(m.chats, chatID)
 	return c, nil
 }
-func (m *MemoryRepository) RegisterOffline(id int, public string) ([]int, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.offline[id] = public
-	ids := []int{}
-	for _, c := range m.chats {
-		if c.A == id {
-			ids = append(ids, c.B)
-		} else if c.B == id {
-			ids = append(ids, c.A)
-		}
-	}
-	return ids, nil
-}
-func (m *MemoryRepository) OfflinePublic(id int) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key, ok := m.offline[id]
-	if !ok {
-		return "", ErrNotFound
-	}
-	return key, nil
-}
-func (m *MemoryRepository) CancelOffline(chat, epoch, id string, expires int64) error {
+func (m *MemoryRepository) CancelDelivery(chat, epoch, id string, expires int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cancelled[memoryCancel{chat, epoch, id}] = true
 	return nil
 }
-func (m *MemoryRepository) OfflineCanceled(chat, epoch, id string) bool {
+func (m *MemoryRepository) DeliveryCanceled(chat, epoch, id string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.cancelled[memoryCancel{chat, epoch, id}]

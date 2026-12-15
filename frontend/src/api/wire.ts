@@ -1,10 +1,13 @@
 import Ajv from 'ajv/dist/2020'
-import serverEventSchema from '../generated/ServerEvent.json'
-import type { ServerWire, Wire, IncomingFragment } from '../generated/wire'
+import wireSchema from '../generated/WireSchema.json'
+import type { ServerEvent, ClientEvent, IncomingFragment } from '../generated/wire'
 
 export const chunkBytes = 65536
-export type { Wire, ServerWire, IncomingFragment }
-const validate = new Ajv({ allErrors: true }).compile(serverEventSchema)
+export type Wire = ClientEvent
+export type ServerWire = ServerEvent
+export type { IncomingFragment }
+const ajv = new Ajv({ allErrors: true }).addSchema(wireSchema)
+const validate = ajv.compile({ $ref: `${wireSchema.$id}#/$defs/ServerEvent` })
 
 export function serverEvent(value: unknown): ServerWire {
   if (!validate(value)) throw new Error('Некорректное событие сервера')

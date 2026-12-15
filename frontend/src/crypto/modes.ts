@@ -15,7 +15,8 @@ export const makeCipher = (algorithm: Algorithm, key: Uint8Array) =>
   algorithm === 'Camellia' ? new Camellia(key) : new MacGuffin(key)
 export const blockSize = (algorithm: Algorithm) => algorithm === 'Camellia' ? 16 : 8
 export const ivLength = (mode: Mode, size: number) => mode === 'ECB' ? 0 : size
-export const byteLimit = (algorithm: Algorithm) => (algorithm === 'MacGuffin' ? 8 : 16) * 1024 * 1024
+export const messageByteLimit = 50 * 1024 * 1024
+export const byteLimit = (_algorithm: Algorithm) => messageByteLimit + 4 + 16384
 
 export function newIV(mode: Mode, size: number) {
   const iv = random(ivLength(mode, size))

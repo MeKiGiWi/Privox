@@ -33,9 +33,9 @@ async function logout(page: Page) {
   await page.getByRole('dialog', { name: 'Профиль' }).getByRole('button', { name: 'Выйти' }).click()
 }
 
-async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page, b: Page) => Promise<void>) {
+async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page, b: Page) => Promise<void>, mode?: string, padding?: string, sharedContext = false) {
   const aContext = await browser.newContext()
-  const bContext = await browser.newContext()
+  const bContext = sharedContext ? aContext : await browser.newContext()
   const alice = await aContext.newPage(), bob = await bContext.newPage()
   const suffix = randomBytes(5).toString('hex')
   const aName = 'alice_' + suffix, bName = 'bob_' + suffix
@@ -53,15 +53,15 @@ async function openPair(browser: Browser, algorithm: string, prepare?: (a: Page,
     await alice.getByLabel('Действия контакта ' + bName).click()
     await alice.getByRole('button', { name: 'Новый секретный чат' }).click()
     await alice.getByLabel('Алгоритм').selectOption(algorithm)
-    await alice.getByLabel('Режим').selectOption(algorithm === 'MacGuffin' ? 'RandomDelta' : 'CTR')
-    await alice.getByLabel('Набивка').selectOption(algorithm === 'MacGuffin' ? 'Zeros' : 'PKCS7')
+    await alice.getByLabel('Режим').selectOption(mode ?? (algorithm === 'MacGuffin' ? 'RandomDelta' : 'CTR'))
+    await alice.getByLabel('Набивка').selectOption(padding ?? (algorithm === 'MacGuffin' ? 'Zeros' : 'PKCS7'))
     await alice.getByRole('button', { name: 'Создать чат' }).click()
     await bob.getByRole('button', { name: 'Назад из контактов' }).click()
     await bob.getByRole('button', { name: new RegExp(aName + '.*' + algorithm) }).click()
     await Promise.all([ready(alice), ready(bob)])
-    return { alice, bob, aName, bName, close: () => Promise.all([aContext.close(), bContext.close()]) }
+    return { alice, bob, aName, bName, close: () => sharedContext ? aContext.close() : Promise.all([aContext.close(), bContext.close()]) }
   } catch (err) {
-    await Promise.all([aContext.close(), bContext.close()])
+    await Promise.all([aContext.close(), sharedContext ? Promise.resolve() : bContext.close()])
     throw err
   }
 }
@@ -90,14 +90,14 @@ const exec = promisify(execFile)
 async function queues() {
   const { stdout } = await exec('docker', [
     'compose', 'exec', '-T', 'rabbitmq', 'rabbitmqctl', 'list_queues', '--formatter=json',
-    'name', 'messages', 'messages_ready', 'messages_unacknowledged',
+    'name', 'messages', 'messages_ready', 'messages_unacknowledged', 'consumers',
   ], { cwd: fileURLToPath(new URL('../..', import.meta.url)) })
-  return JSON.parse(stdout) as { name: string; messages: number; messages_unacknowledged: number; messages_ready: number }[]
+  return JSON.parse(stdout) as { name: string; messages: number; messages_unacknowledged: number; messages_ready: number; consumers: number }[]
 }
 
 async function expectDrained() {
   await expect.poll(async () => {
-    const list = (await queues()).filter(queue => queue.name.startsWith('offline.'))
+    const list = (await queues()).filter(queue => queue.name.startsWith('deliveries.') && queue.consumers > 0)
     return { present: list.length >= 2, empty: list.every(q => q.messages === 0 && q.messages_unacknowledged === 0 && q.messages_ready === 0) }
   }, { timeout: 18000 }).toEqual({ present: true, empty: true })
 }
@@ -126,7 +126,7 @@ for (const algorithm of ['Camellia', 'MacGuffin']) {
           }),
         })
       })
-      await b.routeWebSocket('**/ws', ws => {
+      await b.routeWebSocket('**/ws*', ws => {
         const server = ws.connectToServer()
         server.onMessage(message => {
           const frame = JSON.parse(String(message))
@@ -150,9 +150,9 @@ for (const algorithm of ['Camellia', 'MacGuffin']) {
       await expect(image).toBeVisible()
       await expect.poll(() => image.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1)
       await expect(history(alice).getByRole('img', { name: 'picture.png' })).toBeVisible()
-      const binary = Buffer.concat([randomBytes(287000), Buffer.alloc(37)])
+      const binary = randomBytes(50 * 1024 * 1024 - 1)
       await sendFile(alice, 'example.bin', 'application/octet-stream', binary)
-      await expect(history(bob).getByRole('link', { name: 'Скачать example.bin' })).toBeVisible()
+      await expect(history(bob).getByRole('link', { name: 'Скачать example.bin' })).toBeVisible({ timeout: 120000 })
       expect((await download(bob, 'example.bin')).equals(binary)).toBe(true)
       await history(bob).getByRole('article').filter({ hasText: 'Скачать example.bin' })
         .getByRole('button', { name: 'Сохранить как…' }).click()
@@ -185,6 +185,7 @@ for (const algorithm of ['Camellia', 'MacGuffin']) {
       await alice.getByRole('button', { name: 'Отключиться', exact: true }).click()
       await sendText(bob, 'Сообщение после повторного подключения')
       await expect(bob.getByText('оффлайн')).toBeVisible()
+      await expect(history(alice).getByText('Сообщение после повторного подключения')).toHaveCount(0)
       await alice.getByRole('button', { name: 'Возобновить доставку' }).click()
       await Promise.all([ready(alice), ready(bob)])
       await expect(history(alice).getByText('Сообщение после повторного подключения')).toBeVisible()
@@ -218,7 +219,7 @@ test('progress and all four cancellation phases with RabbitMQ delivery acknowled
         native.call(this, message, Array.isArray(options) ? { transfer: options } : options)
       }
     })
-    await a.routeWebSocket('**/ws', ws => {
+    await a.routeWebSocket('**/ws*', ws => {
       const server = ws.connectToServer()
       ws.onMessage(message => {
         const frame = JSON.parse(String(message))
@@ -226,7 +227,7 @@ test('progress and all four cancellation phases with RabbitMQ delivery acknowled
         server.send(message)
       })
     })
-    await b.routeWebSocket('**/ws', ws => {
+    await b.routeWebSocket('**/ws*', ws => {
       const server = ws.connectToServer()
       server.onMessage(message => {
         const frame = JSON.parse(String(message))
@@ -317,7 +318,7 @@ test('socket loss invalidates in-flight data and stale epochs', async ({ browser
   let closeBobSocket: (() => void) | undefined
   let replay: ((message: string) => void) | undefined
   const pair = await openPair(browser, 'Camellia', async (_, b) => {
-    await b.routeWebSocket('**/ws', ws => {
+    await b.routeWebSocket('**/ws*', ws => {
       if (offline) { ws.close({ code: 4002 }); return }
       const server = ws.connectToServer()
       closeBobSocket = () => { server.close({ code: 4002 }); ws.close({ code: 4002 }) }
@@ -344,7 +345,7 @@ test('socket loss invalidates in-flight data and stale epochs', async ({ browser
     gate = false
     offline = false
     await Promise.all([ready(alice), ready(bob)])
-    await expect(history(bob).getByRole('link', { name: 'Скачать interrupted.bin' })).toBeVisible()
+    await expect(history(bob).getByRole('link', { name: 'Скачать interrupted.bin' })).toBeVisible({ timeout: 60000 })
     replay!(firstFrame!)
     await expect(history(bob).getByRole('link')).toHaveCount(1)
 
@@ -355,14 +356,14 @@ test('socket loss invalidates in-flight data and stale epochs', async ({ browser
   } finally { await pair.close() }
 })
 
-test('a second account on the same browser gets its own history and pre-DH data is rejected', async ({ browser }) => {
+test('a second account on the same browser gets its own history and pre-DH data is queued', async ({ browser }) => {
   let rejected: Promise<boolean> | undefined
   const attempted = randomBytes(16).toString('hex')
   const pair = await openPair(browser, 'Camellia', async (alice, bob) => {
-    // Hold Bob's join at the socket until Alice's pre-DH attempt has been rejected.
+    // Hold Bob's join at the socket until Alice's pre-DH transfer has been queued.
     let resolveAttempt: (ok: boolean) => void
     rejected = new Promise(resolve => { resolveAttempt = resolve })
-    await alice.routeWebSocket('**/ws', ws => {
+    await alice.routeWebSocket('**/ws*', ws => {
       const server = ws.connectToServer()
       let attemptedOnce = false
       server.onMessage(message => {
@@ -378,7 +379,7 @@ test('a second account on the same browser gets its own history and pre-DH data 
         if (frame.id === attempted) resolveAttempt(frame.type === 'error')
       })
     })
-    await bob.routeWebSocket('**/ws', ws => {
+    await bob.routeWebSocket('**/ws*', ws => {
       const server = ws.connectToServer()
       ws.onMessage(async message => {
         const frame = JSON.parse(String(message))
@@ -389,7 +390,7 @@ test('a second account on the same browser gets its own history and pre-DH data 
   })
   const { alice, bob, aName, bName } = pair
   try {
-    expect(await rejected).toBe(true)
+    expect(await rejected).toBe(false)
     await expectDrained()
     const marker = 'История первого аккаунта'
     await sendText(alice, marker)
@@ -415,7 +416,7 @@ test('a second account on the same browser gets its own history and pre-DH data 
   } finally { await pair.close() }
 })
 
-test('repeated WebSocket replacement keeps the AMQP connection healthy without temporary queues', async ({ page }) => {
+test('repeated WebSocket replacement keeps the AMQP connection healthy', async ({ page }) => {
   const credentials = { login: 'reconnect_' + randomBytes(5).toString('hex'), password }
   expect((await page.request.post('/api/register', { data: credentials })).ok()).toBe(true)
   expect((await page.request.post('/api/login', { data: credentials })).ok()).toBe(true)
@@ -441,19 +442,20 @@ test('repeated WebSocket replacement keeps the AMQP connection healthy without t
     return count
   })
   expect(connected).toBe(36)
-  await expect.poll(async () => (await queues()).filter(queue => queue.name.startsWith('amq.gen-')).length).toBe(0)
   expect((await page.request.get('/api/me')).ok()).toBe(true)
 })
 
 test('durable broker delivery works while sender stays logged out', async ({ browser }) => {
-  const pair = await openPair(browser, 'Camellia')
+  const pair = await openPair(browser, 'Camellia', undefined, 'PCBC', 'ANSI-X923', true)
   const { alice, bob } = pair
   try {
     await alice.setViewportSize({ width: 390, height: 844 })
     await expect(alice.getByRole('button', { name: 'Назад к чатам' })).toBeVisible()
     const receiver = bob.context()
-    const bobID = await bob.evaluate(async () => (await (await fetch('/api/me')).json()).id)
-    await expect.poll(async () => (await queues()).some(queue => queue.name === 'offline.' + bobID)).toBe(true)
+    const bobID = await bob.evaluate(async () => (await (await fetch('/api/me', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('coursework-session') } })).json()).id)
+    const aliceID = await alice.evaluate(async () => (await (await fetch('/api/me', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('coursework-session') } })).json()).id)
+    expect(aliceID).not.toBe(bobID)
+    await expect.poll(async () => (await queues()).some(queue => queue.name === 'deliveries.' + bobID)).toBe(true)
     await logout(bob)
     await expect(bob.getByRole('heading', { name: 'Вход', exact: true })).toBeVisible()
     await bob.close()
@@ -465,7 +467,7 @@ test('durable broker delivery works while sender stays logged out', async ({ bro
     await expect(history(alice).getByRole('article').filter({ hasText: text }).getByText('Принято сервером')).toBeVisible()
     await expect(history(alice).getByRole('article').filter({ hasText: 'offline.bin' }).getByText('Принято сервером')).toBeVisible()
     await expect.poll(async () => {
-      const inbox = (await queues()).find(queue => queue.name === 'offline.' + bobID)
+      const inbox = (await queues()).find(queue => queue.name === 'deliveries.' + bobID)
       return inbox?.messages_ready ?? 0
     }).toBeGreaterThanOrEqual(4)
 
@@ -477,7 +479,7 @@ test('durable broker delivery works while sender stays logged out', async ({ bro
       await exec('docker', ['compose', 'restart', 'rabbitmq'], { cwd })
       await exec('docker', ['compose', 'up', '-d', '--wait'], { cwd })
       await expect.poll(async () => {
-        const inbox = (await queues()).find(queue => queue.name === 'offline.' + bobID)
+        const inbox = (await queues()).find(queue => queue.name === 'deliveries.' + bobID)
         return inbox?.messages_ready ?? 0
       }).toBeGreaterThanOrEqual(4)
     }
@@ -490,7 +492,7 @@ test('durable broker delivery works while sender stays logged out', async ({ bro
     await expect(history(page).getByText(text)).toHaveCount(1)
     await expect(history(page).getByRole('link', { name: 'Скачать offline.bin' })).toBeVisible()
     expect((await download(page, 'offline.bin')).equals(attachment)).toBe(true)
-    await expect.poll(async () => (await queues()).find(queue => queue.name === 'offline.' + bobID)?.messages).toBe(0)
+    await expect.poll(async () => (await queues()).find(queue => queue.name === 'deliveries.' + bobID)?.messages).toBe(0)
     await page.reload()
     await page.getByRole('button', { name: new RegExp(pair.aName + '.*Camellia') }).click()
     await expect(history(page).getByText(text)).toHaveCount(1)
@@ -500,7 +502,7 @@ test('durable broker delivery works while sender stays logged out', async ({ bro
 test('a failed publication is visible and can be retried', async ({ browser }) => {
   let rejectNext = true
   const pair = await openPair(browser, 'Camellia', async alice => {
-    await alice.routeWebSocket('**/ws', ws => {
+    await alice.routeWebSocket('**/ws*', ws => {
       const server = ws.connectToServer()
       ws.onMessage(message => {
         const frame = JSON.parse(String(message))

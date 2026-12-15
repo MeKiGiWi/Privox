@@ -1,21 +1,18 @@
 package main
 
 import (
-	"context"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"time"
 
-	"coursework/internal/catalog"
 	"coursework/internal/contract"
 	"github.com/gorilla/websocket"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 const chunkBytes = 65536
-const maxChunks = 260
+const maxChunks = 802
 
 var upgrader = websocket.Upgrader{CheckOrigin: sameOrigin}
 
@@ -34,31 +31,12 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 		bad(w, 503, "Ошибка настройки очереди")
 		return
 	}
-	q, err := ch.QueueDeclare("", false, true, true, false, amqp.Table{"x-message-ttl": int32(120000), "x-max-length": int32(1024), "x-overflow": "reject-publish"})
-	if err != nil {
-		bad(w, 503, "Ошибка создания очереди")
-		return
-	}
-	consumer := catalog.Token()
-	consuming := false
-	defer func() {
-		if consuming {
-			_ = ch.Cancel(consumer, false)
-		}
-		_, _ = ch.QueueDelete(q.Name, false, false, false)
-	}()
-	stream, err := ch.Consume(q.Name, consumer, false, true, false, false, nil)
-	if err != nil {
-		bad(w, 503, "Ошибка запуска потребителя")
-		return
-	}
-	consuming = true
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	p := &peer{
-		id: id, token: key, ws: ws, queue: q.Name, pending: map[string]delivery{},
+		id: id, token: key, ws: ws, pending: map[string]delivery{}, buffered: map[string][]amqp.Delivery{},
 		returned: ch.NotifyReturn(make(chan amqp.Return, 1)),
 	}
 	done := make(chan struct{})
@@ -68,8 +46,8 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 		s.relay.mu.Lock()
 		s.relay.detach(p)
 		s.relay.mu.Unlock()
-		if p.offline != nil {
-			_ = p.offline.Close()
+		if p.inbox != nil {
+			_ = p.inbox.Close()
 		}
 	}()
 	ws.SetReadLimit(100000)
@@ -88,7 +66,6 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 	s.relay.peers[id] = p
 	s.relay.send(id, event{Type: "connected"})
 	s.relay.mu.Unlock()
-	go s.consume(p, stream, done)
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
@@ -122,47 +99,6 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 	}
 }
 
-func (s *server) consume(p *peer, stream <-chan amqp.Delivery, done <-chan struct{}) {
-	defer p.ws.Close()
-	for {
-		select {
-		case <-done:
-			return
-		case d, ok := <-stream:
-			if !ok {
-				return
-			}
-			var m event
-			if json.Unmarshal(d.Body, &m) != nil {
-				_ = d.Reject(false)
-				continue
-			}
-			s.relay.mu.Lock()
-			rm := s.relay.rooms[m.Chat]
-			if s.relay.peers[p.id] != p || rm == nil || rm.epoch != m.Epoch || !rm.ready[m.From] || !rm.ready[p.id] || rm.chat.Other(m.From) != p.id || rm.canceled[m.ID] {
-				_ = d.Ack(false)
-			} else {
-				m.Ack = catalog.Token()
-				d.Body = nil
-				p.pending[m.Ack] = delivery{event{Chat: m.Chat, Epoch: m.Epoch, ID: m.ID}, d}
-				if !s.relay.send(p.id, m) {
-					s.relay.mu.Unlock()
-					return
-				}
-				ack := m.Ack
-				time.AfterFunc(45*time.Second, func() {
-					s.relay.mu.Lock()
-					defer s.relay.mu.Unlock()
-					if _, ok := p.pending[ack]; s.relay.peers[p.id] == p && ok {
-						p.ws.Close()
-					}
-				})
-			}
-			s.relay.mu.Unlock()
-		}
-	}
-}
-
 func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}) {
 	id := p.id
 	if m.Type == "ack" {
@@ -174,8 +110,8 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		}
 		return
 	}
-	if m.Type == "offline-listen" || m.Offline {
-		s.handleOffline(p, ch, m, done)
+	if m.Type == "listen" || m.Type == "fragment" || m.Type == "cancel" {
+		s.handleDelivery(p, ch, m, done)
 		return
 	}
 	rm := s.relay.rooms[m.Chat]
@@ -194,6 +130,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 			rm.joined[id] = true
 			s.relay.reset(rm)
 		}
+		s.flushDeliveries(p, c.ID)
 		return
 	}
 	if rm == nil || !rm.joined[id] {
@@ -248,66 +185,6 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 				s.relay.send(target, event{Type: "ready", Chat: c.ID, Epoch: rm.epoch})
 			}
 		}
-	case "cancel":
-		if !hexID(m.ID) {
-			fail()
-			return
-		}
-		if len(rm.canceled) >= 4096 {
-			s.relay.reset(rm)
-			return
-		}
-		rm.canceled[m.ID] = true
-		s.relay.discard(rm, m.ID)
-		s.relay.send(other, event{Type: "cancel", Chat: c.ID, Epoch: rm.epoch, ID: m.ID})
-	case "received":
-		if rm.ready[id] && rm.ready[other] && hexID(m.ID) && !rm.canceled[m.ID] {
-			s.relay.send(other, event{Type: "received", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, From: id})
-		}
-	case "fragment":
-		target := s.relay.peers[other]
-		if !rm.ready[id] || !rm.ready[other] || target == nil || !hexID(m.ID) || rm.canceled[m.ID] || m.Count < 1 || m.Count > maxChunks || m.Index < 0 || m.Index >= m.Count || len(m.Data) > base64.StdEncoding.EncodedLen(chunkBytes) {
-			fail()
-			return
-		}
-		payload, err := base64.StdEncoding.DecodeString(m.Data)
-		if err != nil || len(payload) == 0 || (m.Index < m.Count-1 && len(payload) != chunkBytes) {
-			fail()
-			return
-		}
-		m.From = id
-		m.Ack = ""
-		m.Public = ""
-		body, err := json.Marshal(m)
-		if err != nil {
-			fail()
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		confirmation, err := ch.PublishWithDeferredConfirmWithContext(ctx, "", target.queue, true, false, amqp.Publishing{
-			ContentType: "application/json", Body: body, DeliveryMode: amqp.Transient,
-		})
-		if err != nil {
-			fail()
-			return
-		}
-		ok, err := confirmation.WaitContext(ctx)
-		if err != nil {
-			p.ws.Close()
-			return
-		}
-		select {
-		case <-p.returned:
-			fail()
-			return
-		default:
-		}
-		if !ok {
-			fail()
-			return
-		}
-		s.relay.send(id, event{Type: "published", Chat: c.ID, Epoch: rm.epoch, ID: m.ID, Index: m.Index})
 	default:
 		fail()
 	}
