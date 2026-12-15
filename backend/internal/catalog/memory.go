@@ -228,14 +228,7 @@ func (m *MemoryRepository) Close(id int, chatID string) (Chat, error) {
 func (m *MemoryRepository) RegisterOffline(id int, public string) ([]int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if current, ok := m.offline[id]; ok && current != public {
-		return nil, ErrConflict
-	}
-	_, exists := m.offline[id]
 	m.offline[id] = public
-	if exists {
-		return nil, nil
-	}
 	ids := []int{}
 	for _, c := range m.chats {
 		if c.A == id {

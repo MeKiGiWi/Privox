@@ -1,4 +1,4 @@
-import { encode, fromHex, hex, random } from './bytes'
+import { fromHex, hex, random } from './bytes'
 
 // RFC 7919, Appendix A.1 (ffdhe2048).
 export const prime = BigInt('0x' +
@@ -42,11 +42,6 @@ export function sharedSecret(secret: bigint, publicKey: string) {
   return fromHex(shared.toString(16).padStart(512, '0'))
 }
 
-export async function hkdf(secret: Uint8Array<ArrayBuffer>, salt: Uint8Array<ArrayBuffer>, info: string, length: number) {
-  const key = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits'])
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: encode(info) }, key, length * 8))
-}
-
-export function directionKey(secret: Uint8Array<ArrayBuffer>, chat: string, epoch: string, from: number, to: number) {
-  return hkdf(secret, fromHex(epoch), JSON.stringify(['direction-v1', chat, from, to]), 32)
+export function directionKey(secret: Uint8Array<ArrayBuffer>, from: number, to: number) {
+  return from < to ? secret.slice(0, 16) : secret.slice(16, 32)
 }

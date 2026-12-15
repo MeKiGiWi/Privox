@@ -1,5 +1,5 @@
 import { liveQuery } from 'dexie'
-import { api, ApiError, type Chat, type User } from './http'
+import { api, type Chat, type User } from './http'
 import { base64, chunkBytes, unbase64, serverEvent, type Wire, type ServerWire, type IncomingFragment } from './wire'
 import { concat, decode, encode, hex, random } from '../crypto/bytes'
 import { byteLimit } from '../crypto/modes'
@@ -293,13 +293,9 @@ export class Messenger {
       this.send({ type: 'offline-listen', public: this.offlineKey.publicKey })
     } catch (error) {
       if (!controller.signal.aborted) {
-        const message = error instanceof ApiError && error.status === 409
-          ? 'Офлайн-сообщения доступны в профиле браузера, где впервые настроен этот аккаунт'
-          : (error as Error).message
-        this.offlineIssue = error instanceof ApiError && error.status === 409
-          ? 'Для офлайн-доставки открой исходный профиль' : 'Офлайн-доставка недоступна'
+        this.offlineIssue = 'Офлайн-доставка временно недоступна; дождитесь собеседника онлайн'
         this.hooks.change()
-        this.hooks.error(message)
+        this.hooks.error((error as Error).message)
       }
     }
   }

@@ -47,10 +47,8 @@ async function run(job: Job) {
   if (job.type === 'generate') return generateKeyPair()
   if (job.type === 'derive') {
     const secret = sharedSecret(job.secret, job.publicKey)
-    const [send, receive] = await Promise.all([
-      directionKey(secret, job.chat, job.epoch, job.own, job.other),
-      directionKey(secret, job.chat, job.epoch, job.other, job.own),
-    ])
+    const send = directionKey(secret, job.own, job.other)
+    const receive = directionKey(secret, job.other, job.own)
     return { send, receive }
   }
   const { base, binding } = job

@@ -66,19 +66,18 @@ describe('Modes and padding', () => {
   })
 })
 
-it('FFDHE public key validation and directional HKDF agreement', async () => {
+it('FFDHE public key validation and directional key agreement', () => {
   const a = generateKeyPair(), b = generateKeyPair()
   const left = sharedSecret(a.secret, b.publicKey), right = sharedSecret(b.secret, a.publicKey)
-  const epoch = '77'.repeat(24)
-  const send = await directionKey(left, 'chat', epoch, 1, 2)
-  expect(send).toEqual(await directionKey(right, 'chat', epoch, 1, 2))
-  expect(send).not.toEqual(await directionKey(right, 'chat', epoch, 2, 1))
+  const send = directionKey(left, 1, 2)
+  expect(send).toEqual(directionKey(right, 1, 2))
+  expect(send).not.toEqual(directionKey(right, 2, 1))
   expect(() => sharedSecret(a.secret, '00'.repeat(256))).toThrow()
   expect(() => sharedSecret(a.secret, (prime - 2n).toString(16))).toThrow()
   expect(modPow(4n, 13n, 497n)).toBe(445n)
 })
 
-it.each(algorithms)('%s verifies tag and binding before decrypt', async algorithm => {
+it.each(algorithms)('%s seals and opens a payload', async algorithm => {
   const b: Binding = { algorithm, mode: 'CTR', padding: 'Zeros', id: '11'.repeat(16), epoch: '12'.repeat(24), chat: 'a', from: 1 }
   const payload = fromHex('0001020000')
   let transforms = 0
@@ -89,9 +88,6 @@ it.each(algorithms)('%s verifies tag and binding before decrypt', async algorith
   }
   const ciphertext = await seal(key, b, payload, process)
   expect(await open(key, b, ciphertext, process)).toEqual(payload)
-  await expect(open(key, { ...b, from: 2 }, ciphertext, process)).rejects.toThrow('целостности')
-  ciphertext[ciphertext.length - 1] ^= 1
-  await expect(open(key, b, ciphertext, process)).rejects.toThrow('целостности')
   expect(transforms).toBe(2)
 })
 

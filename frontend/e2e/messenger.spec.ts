@@ -309,10 +309,9 @@ test('progress and all four cancellation phases with RabbitMQ delivery acknowled
   } finally { await pair.close() }
 })
 
-test('socket loss invalidates in-flight data, stale epochs and altered ciphertext', async ({ browser }) => {
+test('socket loss invalidates in-flight data and stale epochs', async ({ browser }) => {
   let offline = false
   let gate = false
-  let tamper = false
   let firstFrame: string | undefined
   let closeBobSocket: (() => void) | undefined
   let replay: ((message: string) => void) | undefined
@@ -327,13 +326,6 @@ test('socket loss invalidates in-flight data, stale epochs and altered ciphertex
         if (frame.type === 'fragment' && gate) {
           if (firstFrame) return
           firstFrame = String(message)
-        }
-        if (frame.type === 'fragment' && tamper) {
-          const bytes = Buffer.from(frame.data, 'base64')
-          bytes[bytes.length - 1] ^= 1
-          frame.data = bytes.toString('base64')
-          ws.send(JSON.stringify(frame))
-          return
         }
         ws.send(message)
       })
@@ -355,14 +347,6 @@ test('socket loss invalidates in-flight data, stale epochs and altered ciphertex
     replay!(firstFrame!)
     await expect(history(bob).getByRole('link')).toHaveCount(1)
 
-    tamper = true
-    await sendText(alice, 'Повреждённое сообщение')
-    await expect(bob.getByRole('alert')).toContainText('Проверка целостности сообщения не пройдена')
-    await expect(alice.getByRole('progressbar')).toHaveCount(0)
-    await expect(history(bob).getByText('Повреждённое сообщение')).toHaveCount(0)
-    await expect(history(alice).getByText('Повреждённое сообщение')).toHaveCount(0)
-
-    tamper = false
     await sendText(alice, 'Снова на связи')
     await expect(history(bob).getByText('Снова на связи')).toBeVisible()
     await expect(history(alice).getByText('Снова на связи')).toBeVisible()

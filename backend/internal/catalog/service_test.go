@@ -51,6 +51,13 @@ func TestCatalogAccountContactAndChatLifecycle(t *testing.T) {
 	if chat.OfflinePublic != "public" {
 		t.Fatalf("offline key %q", chat.OfflinePublic)
 	}
+	if _, err = catalog.RegisterOffline(2, "rotated"); err != nil {
+		t.Fatal(err)
+	}
+	chat, _ = catalog.Lookup(alice, chatID)
+	if chat.OfflinePublic != "rotated" {
+		t.Fatalf("rotated offline key %q", chat.OfflinePublic)
+	}
 	if err = catalog.CancelOffline(chatID, "epoch", "transfer", 1); err != nil {
 		t.Fatal(err)
 	}

@@ -210,16 +210,9 @@ func (c *SQLiteRepository) Close(id int, chatID string) (Chat, error) {
 	return v, nil
 }
 func (c *SQLiteRepository) RegisterOffline(id int, public string) ([]int, error) {
-	result, err := c.db.Exec("INSERT INTO offline_keys VALUES(?,?) ON CONFLICT(user) DO NOTHING", id, public)
+	_, err := c.db.Exec("INSERT INTO offline_keys VALUES(?,?) ON CONFLICT(user) DO UPDATE SET public=excluded.public", id, public)
 	if err != nil {
 		return nil, err
-	}
-	if !affected(result, nil) {
-		var stored string
-		if c.db.QueryRow("SELECT public FROM offline_keys WHERE user=?", id).Scan(&stored) != nil || stored != public {
-			return nil, ErrConflict
-		}
-		return nil, nil
 	}
 	rows, err := c.db.Query("SELECT DISTINCT CASE WHEN a=?1 THEN b ELSE a END FROM chats WHERE ?1 IN(a,b) AND closed=0", id)
 	if err != nil {
