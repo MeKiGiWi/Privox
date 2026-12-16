@@ -1,13 +1,14 @@
-package main
+package server
 
 import (
 	"context"
-	"coursework/internal/catalog"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"coursework/internal/store"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -29,7 +30,7 @@ func deliveryQueue(ch *amqp.Channel, id int) (amqp.Queue, error) {
 	})
 }
 
-func (s *server) handleDelivery(p *peer, ch *amqp.Channel, m event, done <-chan struct{}) {
+func (s *Server) handleDelivery(p *peer, ch *amqp.Channel, m event, done <-chan struct{}) {
 	fail := func() {
 		s.relay.send(p.id, event{Type: "error", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index})
 	}
@@ -66,14 +67,14 @@ func (s *server) handleDelivery(p *peer, ch *amqp.Channel, m event, done <-chan 
 		fail()
 		return
 	}
-	c, err := s.relay.lookup(p.id, m.Chat)
+	c, err := s.store.Lookup(p.id, m.Chat)
 	if err != nil {
 		fail()
 		return
 	}
 	other := c.Other(p.id)
 	if m.Type == "cancel" {
-		if err = s.relay.catalog.CancelDelivery(m.Chat, m.Epoch, m.ID, time.Now().Add(deliveryTTL).Unix()); err != nil {
+		if err = s.store.CancelDelivery(m.Chat, m.Epoch, m.ID, time.Now().Add(deliveryTTL).Unix()); err != nil {
 			fail()
 			return
 		}
@@ -144,11 +145,11 @@ func (s *server) handleDelivery(p *peer, ch *amqp.Channel, m event, done <-chan 
 	s.relay.send(p.id, event{Type: "published", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index})
 }
 
-func (s *server) deliveryCanceled(m event) bool {
-	return s.relay.catalog.DeliveryCanceled(m.Chat, m.Epoch, m.ID)
+func (s *Server) deliveryCanceled(m event) bool {
+	return s.store.DeliveryCanceled(m.Chat, m.Epoch, m.ID)
 }
 
-func (s *server) flushDeliveries(p *peer, chat string) {
+func (s *Server) flushDeliveries(p *peer, chat string) {
 	buffered := p.buffered[chat]
 	delete(p.buffered, chat)
 	for _, d := range buffered {
@@ -156,18 +157,18 @@ func (s *server) flushDeliveries(p *peer, chat string) {
 	}
 }
 
-func (s *server) forwardDelivery(p *peer, d amqp.Delivery) {
+func (s *Server) forwardDelivery(p *peer, d amqp.Delivery) {
 	var m event
 	if json.Unmarshal(d.Body, &m) != nil {
 		_ = d.Reject(false)
 		return
 	}
-	c, err := s.relay.lookup(p.id, m.Chat)
+	c, err := s.store.Lookup(p.id, m.Chat)
 	if err != nil || c.Other(p.id) != m.From || s.deliveryCanceled(m) {
 		_ = d.Ack(false)
 		return
 	}
-	m.Ack = catalog.Token()
+	m.Ack = store.Token()
 	d.Body = nil
 	p.pending[m.Ack] = delivery{event{Chat: m.Chat, Epoch: m.Epoch, ID: m.ID}, d}
 	if !s.relay.send(p.id, m) {
@@ -183,7 +184,7 @@ func (s *server) forwardDelivery(p *peer, d amqp.Delivery) {
 	})
 }
 
-func (s *server) consumeDeliveries(p *peer, stream <-chan amqp.Delivery, done <-chan struct{}) {
+func (s *Server) consumeDeliveries(p *peer, stream <-chan amqp.Delivery, done <-chan struct{}) {
 	defer p.ws.Close()
 	for {
 		select {

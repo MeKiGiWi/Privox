@@ -1,12 +1,15 @@
-package main
+package server
 
 import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"time"
 
 	"coursework/internal/contract"
+	"coursework/internal/store"
+
 	"github.com/gorilla/websocket"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
@@ -16,7 +19,7 @@ const maxChunks = 802
 
 var upgrader = websocket.Upgrader{CheckOrigin: sameOrigin}
 
-func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key string) {
+func (s *Server) socket(w http.ResponseWriter, r *http.Request, id int, key string) {
 	ch, err := s.relay.broker.Channel()
 	if err != nil {
 		bad(w, 503, "Брокер недоступен")
@@ -99,7 +102,7 @@ func (s *server) socket(w http.ResponseWriter, r *http.Request, id int, key stri
 	}
 }
 
-func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}) {
+func (s *Server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}) {
 	id := p.id
 	if m.Type == "ack" {
 		if d, ok := p.pending[m.Ack]; ok {
@@ -115,7 +118,7 @@ func (s *server) handle(p *peer, ch *amqp.Channel, m event, done <-chan struct{}
 		return
 	}
 	rm := s.relay.rooms[m.Chat]
-	c, err := s.relay.lookup(id, m.Chat)
+	c, err := s.store.Lookup(id, m.Chat)
 	fail := func() { s.relay.send(id, event{Type: "error", Chat: m.Chat, Epoch: m.Epoch, ID: m.ID, Index: m.Index}) }
 	if err != nil {
 		fail()
@@ -195,4 +198,118 @@ func hexID(id string) bool {
 	}
 	_, err := hex.DecodeString(id)
 	return err == nil
+}
+
+type relayState struct {
+	broker *amqp.Connection
+	mu     sync.Mutex
+	peers  map[int]*peer
+	rooms  map[string]*room
+}
+
+func newRelayState(broker *amqp.Connection) *relayState {
+	return &relayState{broker: broker, peers: map[int]*peer{}, rooms: map[string]*room{}}
+}
+
+type room struct {
+	chat   store.Chat
+	epoch  string
+	joined map[int]bool
+	public map[int]string
+	ready  map[int]bool
+}
+type peer struct {
+	id       int
+	token    string
+	ws       *websocket.Conn
+	pending  map[string]delivery
+	buffered map[string][]amqp.Delivery
+	returned <-chan amqp.Return
+	inbox    *amqp.Channel
+}
+type delivery struct {
+	m event
+	d amqp.Delivery
+}
+type event struct {
+	Type   string `json:"type"`
+	Chat   string `json:"chat,omitempty"`
+	Epoch  string `json:"epoch,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Public string `json:"public,omitempty"`
+	Index  int    `json:"index"`
+	Count  int    `json:"count,omitempty"`
+	Data   string `json:"data,omitempty"`
+	From   int    `json:"from,omitempty"`
+	Ack    string `json:"ack,omitempty"`
+}
+
+func (s *relayState) logout(id int, key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.peers[id]; p != nil && p.token == key {
+		s.detach(p)
+		p.ws.Close()
+	}
+}
+func (s *relayState) notify(ids ...int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		s.send(id, event{Type: "refresh"})
+	}
+}
+func (s *relayState) close(c store.Chat) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rm := s.rooms[c.ID]; rm != nil {
+		clear(rm.joined)
+		s.reset(rm, c.A, c.B)
+		delete(s.rooms, c.ID)
+	}
+	s.send(c.A, event{Type: "refresh"})
+	s.send(c.B, event{Type: "refresh"})
+}
+func (s *relayState) send(id int, m event) bool {
+	p := s.peers[id]
+	if p == nil {
+		return false
+	}
+	_ = p.ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	if err := p.ws.WriteJSON(m); err != nil {
+		p.ws.Close()
+		return false
+	}
+	return true
+}
+
+func (s *relayState) detach(p *peer) {
+	if s.peers[p.id] != p {
+		return
+	}
+	for id, rm := range s.rooms {
+		if rm.joined[p.id] {
+			delete(rm.joined, p.id)
+			s.reset(rm)
+		}
+		if len(rm.joined) == 0 {
+			delete(s.rooms, id)
+		}
+	}
+	delete(s.peers, p.id)
+}
+func (s *relayState) reset(rm *room, departed ...int) {
+	rm.epoch = store.Token()
+	rm.public = map[int]string{}
+	rm.ready = map[int]bool{}
+	for id := range rm.joined {
+		kind := "waiting"
+		if rm.joined[rm.chat.Other(id)] {
+			kind = "exchange"
+		}
+		s.send(id, event{Type: kind, Chat: rm.chat.ID, Epoch: rm.epoch})
+	}
+	for _, id := range departed {
+		s.send(id, event{Type: "left", Chat: rm.chat.ID, Epoch: rm.epoch})
+	}
 }
